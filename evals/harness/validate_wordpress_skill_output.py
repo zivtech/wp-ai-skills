@@ -166,7 +166,7 @@ PLANNER_HEADINGS = {
         "Executor Handoff",
         "Critic Handoff",
     ],
-    "wordpress-migration-planner": [
+    "wordpress-site-migration-planner": [
         "Migration Scope",
         "Current-State Evidence",
         "Source Audit",
@@ -351,7 +351,7 @@ for skill_name, headings in AUDITOR_HEADINGS.items():
 ALIASES = {
     "wordpress-planner.block": "wordpress-block-planner",
     "wordpress-planner.content-model": "wordpress-content-model-planner",
-    "wordpress-planner.migration": "wordpress-migration-planner",
+    "wordpress-planner.migration": "wordpress-site-migration-planner",
     "wordpress-planner.plugin": "wordpress-plugin-planner",
     "wordpress-planner.theme": "wordpress-theme-planner",
 }
@@ -394,7 +394,7 @@ PROVING_GROUND_RECORDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "wordpress-block-planner": ("Current-State Evidence", ("wp-symbols.json",)),
     "wordpress-content-model-planner": ("Current-State Evidence", ("wp-symbols.json",)),
     "wordpress-theme-planner": ("Current-State Evidence", ("wp-symbols.json",)),
-    "wordpress-migration-planner": ("Current-State Evidence", ("wp-symbols.json",)),
+    "wordpress-site-migration-planner": ("Current-State Evidence", ("wp-symbols.json",)),
 }
 
 # Parallel to PROVING_GROUND_RECORDS, keyed the same way: which installed-form
@@ -412,7 +412,7 @@ PROVING_GROUND_VARIANTS: dict[str, str] = {
     "wordpress-block-planner": "reference",
     "wordpress-content-model-planner": "reference",
     "wordpress-theme-planner": "reference",
-    "wordpress-migration-planner": "reference",
+    "wordpress-site-migration-planner": "reference",
 }
 
 
@@ -2905,7 +2905,7 @@ def validate_output(
         checks.extend(check_block_plan_contract(authoritative))
     if skill == "wordpress-plugin-planner":
         checks.extend(check_plugin_plan_contract(authoritative))
-    if skill == "wordpress-migration-planner":
+    if skill == "wordpress-site-migration-planner":
         checks.extend(check_gutenberg_migration_contract(authoritative))
         checks.extend(check_source_structure_contract(authoritative, source_structure))
     if skill == "wordpress-content-model-planner":

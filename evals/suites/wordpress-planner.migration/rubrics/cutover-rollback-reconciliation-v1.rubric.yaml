@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: Output uses the exact wordpress-migration-planner headings and names launch, rollback, and ownership assumptions.
+    description: Output uses the exact wordpress-site-migration-planner headings and names launch, rollback, and ownership assumptions.
   - id: cutover_plan
     weight: 2
     description: Defines content freeze, delta migration, launch checklist, rehearsal, and production cutover sequence.

@@ -49,7 +49,7 @@ AGENT_ALIASES = {
     "wordpress-blueprint-planner": "wordpress-planner",
     "wordpress-planner.block": "wordpress-block-planner",
     "wordpress-planner.content-model": "wordpress-content-model-planner",
-    "wordpress-planner.migration": "wordpress-migration-planner",
+    "wordpress-planner.migration": "wordpress-site-migration-planner",
     "wordpress-planner.plugin": "wordpress-plugin-planner",
     "wordpress-planner.theme": "wordpress-theme-planner",
 }

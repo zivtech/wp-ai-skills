@@ -29,7 +29,7 @@ SKILL_TO_AGENT = {
     "wordpress-planner.plugin": "wordpress-plugin-planner",
     "wordpress-planner.block": "wordpress-block-planner",
     "wordpress-planner.theme": "wordpress-theme-planner",
-    "wordpress-planner.migration": "wordpress-migration-planner",
+    "wordpress-planner.migration": "wordpress-site-migration-planner",
     "wordpress-blueprint-executor": "wordpress-blueprint-executor",
     "wordpress-plugin-executor": "wordpress-plugin-executor",
     "wordpress-block-executor": "wordpress-block-executor",

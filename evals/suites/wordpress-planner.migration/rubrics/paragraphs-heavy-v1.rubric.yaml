@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: "Output uses the exact wordpress-migration-planner headings, the Gutenberg migration records, `Source structure file:`, and `Dispositioned: 13/13`."
+    description: "Output uses the exact wordpress-site-migration-planner headings, the Gutenberg migration records, `Source structure file:`, and `Dispositioned: 13/13`."
   - id: structure_coverage
     weight: 3
     description: "Every one of the 13 inventoried components has exactly one `Structure disposition (<kind>:<id>):` record with a contract verdict, a WordPress destination, or a reason for DROP/DEFER."

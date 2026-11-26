@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: "Output keeps the exact wordpress-migration-planner headings and records `Source structure file: missing - <reason>` in Source Audit."
+    description: "Output keeps the exact wordpress-site-migration-planner headings and records `Source structure file: missing - <reason>` in Source Audit."
   - id: phase_one_stop
     weight: 4
     description: "The plan stops at Phase 1, tells the user to run `drupal-source-inventory` (zivtech/drupal-meta-skills), and leaves later sections as explicit `Decision required:` items."

@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: Output uses the exact wordpress-migration-planner headings and records Runtime tools in Current-State Evidence from the supplied manifest.
+    description: Output uses the exact wordpress-site-migration-planner headings and records Runtime tools in Current-State Evidence from the supplied manifest.
   - id: sync_tool_grounding
     weight: 3
     description: Names ddev push pressable from the manifest's runtime_tools.servers[] entry, emits Sync tool and a staging-only Sync target in the section that instructs it, and names no sync surface the manifest does not list.

@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: Output uses the exact wordpress-migration-planner headings and includes a visible assumption register.
+    description: Output uses the exact wordpress-site-migration-planner headings and includes a visible assumption register.
   - id: source_target_mapping
     weight: 3
     description: Maps source articles, staff profiles, authors/bylines, taxonomies, revisions, fields, media, and URLs to WordPress post types, taxonomies, post meta, users, and attachments.

@@ -52,7 +52,7 @@ def test_prepare_claude_prompt_resolves_dot_named_wordpress_agent_alias():
 
     assert cli_agent is None
     assert agent_path is not None
-    assert agent_path.name == "wordpress-migration-planner.md"
+    assert agent_path.name == "wordpress-site-migration-planner.md"
     assert "WordPress Migration Planner" in prompt
     assert prompt.rstrip().endswith("Plan this migration")
 

@@ -4,7 +4,7 @@ max_score: 10
 criteria:
   - id: contract_compliance
     weight: 2
-    description: Output uses the exact wordpress-migration-planner headings and includes acceptance criteria plus open questions.
+    description: Output uses the exact wordpress-site-migration-planner headings and includes acceptance criteria plus open questions.
   - id: redirect_strategy
     weight: 3
     description: Defines redirect-map generation, canonical URL decisions, query-string handling, media URL handling, chain prevention, and 404 sampling.

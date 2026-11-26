@@ -23,7 +23,7 @@ AGENT_NAMES = (
     "wordpress-blueprint-executor",
     "wordpress-content-model-planner",
     "wordpress-critic",
-    "wordpress-migration-planner",
+    "wordpress-site-migration-planner",
     "wordpress-performance-critic",
     "wordpress-planner",
     "wordpress-plugin-executor",
