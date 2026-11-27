@@ -1,7 +1,7 @@
 ---
 name: wordpress-theme-planner
 description: WordPress theme planner for block themes, theme.json, templates, patterns, style variations, and editor/frontend parity
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

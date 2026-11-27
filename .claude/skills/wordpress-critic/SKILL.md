@@ -1,7 +1,7 @@
 ---
 name: wordpress-critic
 type: critic
-model: claude-fable-5
+model: claude-fable-5-2
 description: Review WordPress plans and implementations for architecture, security, performance, migrations, operations, and release readiness.
 ---
 

@@ -4,22 +4,22 @@
 
 | Agent | Type | Model | Command | Companion |
 |---|---|---|---|---|
-| wordpress-planner | planner | claude-fable-5 | `/wordpress-planner` | wordpress-critic |
-| wordpress-content-model-planner | planner | claude-fable-5 | `/wordpress-planner.content-model` | wordpress-critic, wordpress-theme-critic |
-| wordpress-plugin-planner | planner | claude-fable-5 | `/wordpress-planner.plugin` | wordpress-security-critic, wordpress-critic |
-| wordpress-block-planner | planner | claude-fable-5 | `/wordpress-planner.block` | wordpress-critic, wordpress-performance-critic |
-| wordpress-theme-planner | planner | claude-fable-5 | `/wordpress-planner.theme` | wordpress-theme-critic |
-| wordpress-site-migration-planner | planner | claude-fable-5 | `/wordpress-planner.migration` | wordpress-critic |
-| wordpress-blueprint-executor | executor | claude-sonnet-4-6 | `/wordpress-blueprint-executor` | wordpress-critic |
-| wordpress-plugin-executor | executor | claude-sonnet-4-6 | `/wordpress-plugin-executor` | wordpress-security-critic, wordpress-critic |
-| wordpress-block-executor | executor | claude-sonnet-4-6 | `/wordpress-block-executor` | wordpress-critic, wordpress-performance-critic |
-| wordpress-theme-executor | executor | claude-sonnet-4-6 | `/wordpress-theme-executor` | wordpress-theme-critic |
-| wordpress-critic | critic | claude-fable-5 | `/wordpress-critic` | wordpress-planner |
-| wordpress-theme-critic | critic | claude-fable-5 | `/wordpress-theme-critic` | wordpress-theme-planner |
-| wordpress-security-critic | critic | claude-fable-5 | `/wordpress-security-critic` | wordpress-plugin-planner |
-| wordpress-performance-critic | critic | claude-fable-5 | `/wordpress-performance-critic` | wordpress-planner |
-| wordpress-environment-probe | prober | claude-sonnet-4-6 | `/wordpress-environment-probe` | every planner, executor, and critic |
-| wordpress-site-audit | auditor | claude-sonnet-4-6 | `/wordpress-site-audit` | wordpress-planner, wordpress-site-migration-planner |
+| wordpress-planner | planner | claude-fable-5-2 | `/wordpress-planner` | wordpress-critic |
+| wordpress-content-model-planner | planner | claude-fable-5-2 | `/wordpress-planner.content-model` | wordpress-critic, wordpress-theme-critic |
+| wordpress-plugin-planner | planner | claude-fable-5-2 | `/wordpress-planner.plugin` | wordpress-security-critic, wordpress-critic |
+| wordpress-block-planner | planner | claude-fable-5-2 | `/wordpress-planner.block` | wordpress-critic, wordpress-performance-critic |
+| wordpress-theme-planner | planner | claude-fable-5-2 | `/wordpress-planner.theme` | wordpress-theme-critic |
+| wordpress-site-migration-planner | planner | claude-fable-5-2 | `/wordpress-planner.migration` | wordpress-critic |
+| wordpress-blueprint-executor | executor | claude-sonnet-5 | `/wordpress-blueprint-executor` | wordpress-critic |
+| wordpress-plugin-executor | executor | claude-sonnet-5 | `/wordpress-plugin-executor` | wordpress-security-critic, wordpress-critic |
+| wordpress-block-executor | executor | claude-sonnet-5 | `/wordpress-block-executor` | wordpress-critic, wordpress-performance-critic |
+| wordpress-theme-executor | executor | claude-sonnet-5 | `/wordpress-theme-executor` | wordpress-theme-critic |
+| wordpress-critic | critic | claude-fable-5-2 | `/wordpress-critic` | wordpress-planner |
+| wordpress-theme-critic | critic | claude-fable-5-2 | `/wordpress-theme-critic` | wordpress-theme-planner |
+| wordpress-security-critic | critic | claude-fable-5-2 | `/wordpress-security-critic` | wordpress-plugin-planner |
+| wordpress-performance-critic | critic | claude-fable-5-2 | `/wordpress-performance-critic` | wordpress-planner |
+| wordpress-environment-probe | prober | claude-sonnet-5 | `/wordpress-environment-probe` | every planner, executor, and critic |
+| wordpress-site-audit | auditor | claude-sonnet-5 | `/wordpress-site-audit` | wordpress-planner, wordpress-site-migration-planner |
 
 ## WordPress Lifecycle
 

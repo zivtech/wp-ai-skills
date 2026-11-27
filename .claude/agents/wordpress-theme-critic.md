@@ -1,7 +1,7 @@
 ---
 name: wordpress-theme-critic
 description: Read-only WordPress theme critic for theme.json, templates, patterns, style variations, accessibility, and editor/frontend parity
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Write, Edit
 ---
 

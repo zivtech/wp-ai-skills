@@ -1,7 +1,7 @@
 ---
 name: wordpress-security-critic
 description: Read-only WordPress security critic for capabilities, nonces, sanitization, escaping, SQL, REST permissions, files, and supply chain risk
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Write, Edit
 ---
 

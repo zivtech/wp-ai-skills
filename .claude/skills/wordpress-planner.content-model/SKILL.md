@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner.content-model
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan WordPress content models using CPTs, taxonomies, registered post meta, Block Bindings, editorial guardrails, migration disposition, and REST/headless exposure; ACF/meta boxes only when native meta cannot express the field.
 ---
 

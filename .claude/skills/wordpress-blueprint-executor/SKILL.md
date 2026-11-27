@@ -1,7 +1,7 @@
 ---
 name: wordpress-blueprint-executor
 type: executor
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Generate WordPress Playground Blueprint JSON and reproducible demo/test environment packets from approved specs.
 ---
 

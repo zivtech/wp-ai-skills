@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan WordPress implementations across plugins, themes, blocks, content models, migrations, operations, and review checkpoints.
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: wordpress-theme-executor
 type: executor
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Generate WordPress theme and block theme artifacts from approved wordpress-theme-planner specs.
 ---
 

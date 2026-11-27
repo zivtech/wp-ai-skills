@@ -186,7 +186,7 @@ def test_inner_blank_shared_record_fails(tmp_path: Path) -> None:
 def test_claude_skill_model_must_be_a_claude_id(tmp_path: Path) -> None:
     root = _copy_surfaces(tmp_path)
     path = root / ".claude/skills/wordpress-planner/SKILL.md"
-    _replace(path, "model: claude-fable-5", "model: Codex-fable-5")
+    _replace(path, "model: claude-fable-5-2", "model: Codex-fable-5-2")
 
     _assert_failure(root, str(path.relative_to(root)), "model")
 

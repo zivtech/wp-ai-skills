@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner.theme
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan WordPress theme and block theme architecture including theme.json, templates, parts, patterns, style variations, and editor/frontend parity.
 ---
 

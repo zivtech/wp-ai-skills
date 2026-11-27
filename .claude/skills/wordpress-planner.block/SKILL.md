@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner.block
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan Block Editor blocks, block.json metadata, attributes, serialization, dynamic rendering, Interactivity API, and deprecations.
 ---
 

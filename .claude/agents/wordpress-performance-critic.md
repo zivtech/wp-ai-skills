@@ -1,7 +1,7 @@
 ---
 name: wordpress-performance-critic
 description: Read-only WordPress performance critic for queries, object cache, autoloaded options, cron, HTTP API calls, assets, and operational measurement
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Write, Edit
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: wordpress-site-audit
 type: auditor
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Audit a running WordPress site from its public surfaces alone and report evidence-backed findings with an explicit ledger of what was never checked.
 ---
 

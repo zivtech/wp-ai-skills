@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner.migration
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan WordPress migrations, page-builder conversions, media moves, redirects, validation, rollback, and editorial cutovers.
 ---
 

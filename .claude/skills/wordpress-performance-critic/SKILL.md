@@ -1,7 +1,7 @@
 ---
 name: wordpress-performance-critic
 type: critic
-model: claude-fable-5
+model: claude-fable-5-2
 description: Review WordPress performance risks in queries, object cache, autoloaded options, cron, HTTP calls, REST, block rendering, assets, and measurement plans.
 ---
 

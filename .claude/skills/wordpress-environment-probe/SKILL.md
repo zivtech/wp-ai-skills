@@ -1,7 +1,7 @@
 ---
 name: wordpress-environment-probe
 type: prober
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Probe a WordPress environment and emit a machine-readable capability manifest so downstream skills act on measured capability rather than documentation.
 ---
 

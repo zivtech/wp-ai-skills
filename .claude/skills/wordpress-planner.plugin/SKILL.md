@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner.plugin
 type: planner
-model: claude-fable-5
+model: claude-fable-5-2
 description: Plan WordPress plugin architecture, hooks, lifecycle behavior, settings/admin UI, data storage, REST, cron, and release packaging.
 ---
 

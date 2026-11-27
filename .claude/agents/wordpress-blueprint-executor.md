@@ -1,7 +1,7 @@
 ---
 name: wordpress-blueprint-executor
 description: Executor for WordPress Playground Blueprint JSON and reproducible demo/test environments
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 ---
 
 <Agent_Prompt>

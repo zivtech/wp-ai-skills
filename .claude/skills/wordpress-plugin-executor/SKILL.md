@@ -1,7 +1,7 @@
 ---
 name: wordpress-plugin-executor
 type: executor
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Generate WordPress plugin implementation packets from approved wordpress-plugin-planner specs.
 ---
 

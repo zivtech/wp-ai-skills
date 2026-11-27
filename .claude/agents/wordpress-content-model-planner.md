@@ -1,7 +1,7 @@
 ---
 name: wordpress-content-model-planner
 description: WordPress content model planner for CPTs, taxonomies, post meta, ACF/meta boxes, editorial workflow, and search exposure
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

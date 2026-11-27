@@ -1,7 +1,7 @@
 ---
 name: wordpress-security-critic
 type: critic
-model: claude-fable-5
+model: claude-fable-5-2
 description: "Review WordPress security boundaries: capabilities, nonces, sanitization, escaping, SQL, REST permissions, files, secrets, and supply chain."
 ---
 

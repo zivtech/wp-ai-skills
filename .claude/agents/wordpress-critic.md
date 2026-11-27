@@ -1,7 +1,7 @@
 ---
 name: wordpress-critic
 description: Read-only WordPress critic for architecture, plugins, blocks, themes, migrations, operations, and release readiness
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Write, Edit
 ---
 

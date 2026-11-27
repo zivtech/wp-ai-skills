@@ -1,7 +1,7 @@
 ---
 name: wordpress-block-executor
 type: executor
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 description: Generate WordPress block implementation packets from approved wordpress-block-planner specs.
 ---
 

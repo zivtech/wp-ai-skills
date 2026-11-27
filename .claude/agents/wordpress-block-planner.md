@@ -1,7 +1,7 @@
 ---
 name: wordpress-block-planner
 description: WordPress block planner for block.json metadata, attributes, serialization, dynamic rendering, Interactivity API, and deprecations
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

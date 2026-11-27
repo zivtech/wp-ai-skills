@@ -1,7 +1,7 @@
 ---
 name: wordpress-theme-executor
 description: Executor for WordPress block theme artifacts including theme.json, templates, parts, patterns, and style variations
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 ---
 
 <Agent_Prompt>

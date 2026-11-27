@@ -1,7 +1,7 @@
 ---
 name: wordpress-plugin-executor
 description: Executor for generating WordPress plugin scaffolds and implementation packets from wordpress-plugin-planner specs
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 ---
 
 <Agent_Prompt>

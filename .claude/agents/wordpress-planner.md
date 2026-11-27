@@ -1,7 +1,7 @@
 ---
 name: wordpress-planner
 description: WordPress architecture planner for plugins, themes, blocks, content models, migrations, operations, and review handoffs
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

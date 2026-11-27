@@ -1,7 +1,7 @@
 ---
 name: wordpress-site-migration-planner
 description: WordPress migration planner for legacy CMS moves, page-builder migrations, media, redirects, validation, and rollback
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

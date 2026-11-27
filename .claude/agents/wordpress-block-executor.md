@@ -1,7 +1,7 @@
 ---
 name: wordpress-block-executor
 description: Executor for generating WordPress block implementation packets from wordpress-block-planner specs
-model: claude-sonnet-4-6
+model: claude-sonnet-5
 ---
 
 <Agent_Prompt>

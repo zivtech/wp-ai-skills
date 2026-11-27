@@ -1,7 +1,7 @@
 ---
 name: wordpress-plugin-planner
 description: WordPress plugin architecture planner for hooks, lifecycle, settings, data storage, REST, cron, and release packaging
-model: claude-fable-5
+model: claude-fable-5-2
 disallowedTools: Bash
 ---
 

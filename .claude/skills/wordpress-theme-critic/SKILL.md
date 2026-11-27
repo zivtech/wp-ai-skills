@@ -1,7 +1,7 @@
 ---
 name: wordpress-theme-critic
 type: critic
-model: claude-fable-5
+model: claude-fable-5-2
 description: Review WordPress themes for theme.json correctness, templates, patterns, accessibility, performance, and editor/frontend parity.
 ---
 
