@@ -4,15 +4,15 @@ No copied upstream passages are included in the initial V1 skill prompts.
 
 The initial prompts are original Zivtech protocols informed by the candidate survey. Skill files include compatible reference notes naming upstream sources that should be used as evaluation comparators or future attribution anchors.
 
-Active policy: direct copied or closely adapted third-party prompt text remains blocked inside `zivtech-meta-skills` until root license handling is standardized. See `license-reuse-policy.md`.
+The [standalone policy](license-reuse-policy.md) keeps third-party prompts outside the shipped skills. See the [December review and trial plan](upstream-review-2026-12-15.md) for prior revisions, scan scope and holds.
 
-## Reference-Only Entries
+## Reference-Only Entries (checked 2026-12-15)
 
 | Local Area | Source | Commit | License | Reuse Class | Rationale |
 |---|---|---:|---|---|---|
-| WordPress planners/executors/critics | WordPress/agent-skills | `aa735ea7111c7924ee988306bcef70439e17dec9` | GPL-2.0-or-later | Reference only | Official coverage map and comparator |
+| WordPress planners/executors/critics | WordPress/agent-skills | `e6d9f2b65f9d18c991c697423268418bf73cd498` | GPL-2.0-or-later | Reference only | Official coverage map and comparator |
 | Performance critic | elvismdev/claude-wordpress-skills | `0ac0bbd5fd7c2a91f45af8ec3f5282537e52b075` | MIT | Reference only | Focused performance-review comparator |
-| Migration/page-builder coverage | respira-press/agent-skills-wordpress | `e39a5c788e5a39d05157f804c8fd0c5a4f5e07a2` | MIT | Reference only | Broad site migration and page-builder skill inventory |
+| Migration/page-builder coverage | respira-press/agent-skills-wordpress | `5f76d7c369cc4f1637d5a05961aafe478f968ed9` | MIT | Reference only | Broad site migration and page-builder skill inventory |
 | Broad community comparison | jorgerosal/wordpress-skills | `8c964424d05ba34b3ea5641f7181d4c13829e06f` | MIT | Reference only | Broad WordPress skill inventory across ACF, security, CI/CD, REST, and WooCommerce |
 
 ## Zero-Reuse Survey Record (2026-08-28)
@@ -105,6 +105,10 @@ gitignored and fetched by each environment (2026-07-02).
 | php-stubs/wordpress-stubs | 7.0.0 | MIT | Fetched dependency; loaded by PHPStan as scan files |
 | johnbillion/wp-compat | 1.5.0 | MIT | Fetched dependency; PHPStan rule set plus `symbols.json` used for did-you-mean suggestions |
 | wp-hooks/wordpress-core | 1.12.0 | GPL-3.0 | Transitive dependency of wp-compat, consumed inside the fetched `vendor/` tree at analysis time — by wp-compat's PHPStan rules and (since the 2026-07-02 phase-2 merge) by the lint's hooks engine, which reads `vendor/wp-hooks/wordpress-core/hooks/*.json` directly at run time. Update 2026-07-03: the repository relicensed to GPL-3.0, so committing a hooks snapshot is now license-compatible if ever wanted (with a ledger entry); the vendor-side consumption remains the current implementation. |
+| squizlabs/php_codesniffer | 3.13.6 | BSD-3-Clause | Local PHP analysis, Composer plugins disabled |
+| wp-coding-standards/wpcs | 3.4.1 | MIT | WordPress coding and security rules |
+| phpcsstandards/phpcsutils | 1.2.3 | LGPL-3.0-or-later | WPCS dependency |
+| phpcsstandards/phpcsextra | 1.5.1 | LGPL-3.0-or-later | WPCS dependency |
 | playwright | 1.58.0 | Apache-2.0 | Locked by `runtime-images/browser/package-lock.json`; installed while the trusted browser image is built and executed only in the final mount-free browser service |
 
 ## GitHub Actions Bootstrap Entries (verified 2026-07-15)
@@ -192,7 +196,9 @@ with the inventory. The inventory's `verified_at` and the Git history of
 The final generated-code runtime additionally derives three local images from
 the immutable WordPress 7.0.1, MariaDB 11.8.5, and Playwright 1.58.0 platform
 digests. Its WordPress build consumes the separately hashed WordPress core,
-WP-CLI 2.12.0, and Plugin Check 2.0.0 inputs. The committed browser runner uses
+WP-CLI 2.12.0, and Plugin Check 2.2.0 inputs. The 2026-12-15 review updated
+Plugin Check and pinned the optional MCP Adapter 0.7.3 archive. The image
+verification date above remains separate. The wp-env probe now stages the same verified plugin release. The committed browser runner uses
 the npm lock above; generated package dependencies are never copied into that
 runner. Derived image tags are run-scoped handles, not provenance, and are
 deleted after evidence collection. No upstream source or prompt prose is

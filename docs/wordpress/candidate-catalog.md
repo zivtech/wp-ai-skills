@@ -1,6 +1,6 @@
 # WordPress Skill Candidate Catalog
 
-Survey date: 2026-06-16.
+The [December 2026 refresh](upstream-review-2026-12-15.md) records newer revisions and approval tests. The dated entries below preserve what was screened in June and September. The [reuse ledger](reuse-ledger.md) lists current reference pins.
 
 This catalog records candidate upstream skill sources for WordPress V1 evaluation. It is not an adoption decision. Candidates must pass the evaluation and provenance gates before copied or adapted material enters production skill prompts.
 
