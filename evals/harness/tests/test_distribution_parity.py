@@ -117,6 +117,57 @@ def _agent_paths(root: Path, name: str) -> tuple[Path, Path]:
     )
 
 
+def _network_activation_bullet(path: Path) -> str:
+    prefix = "    - A plugin that may run on a multisite network must state its network-activation behavior"
+    matches = [
+        line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)
+    ]
+    assert len(matches) == 1, f"{path} must contain one multisite activation bullet"
+    return matches[0]
+
+
+def _assert_network_activation_guidance(path: Path) -> None:
+    bullet = _network_activation_bullet(path)
+    later_status_guidance = "Use `is_plugin_active_for_network()` only for later status queries."
+    activation_guidance = bullet.replace(later_status_guidance, "")
+    assert "is_plugin_active_for_network()" not in activation_guidance, (
+        f"{path} uses stored network status during activation"
+    )
+    assert "`register_activation_hook()` callback" in activation_guidance, path
+    assert "accept the boolean `$network_wide` argument" in activation_guidance, path
+    assert "branch on it during activation" in activation_guidance, path
+    assert "current site for per-site activation" in activation_guidance, path
+    assert "existing sites for network activation" in activation_guidance, path
+    assert "setup idempotent" in activation_guidance, path
+    assert "`wp_initialize_site` to set up later sites" in activation_guidance, path
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        *_skill_paths(PROJECT_ROOT, "wordpress-plugin-executor"),
+        *_agent_paths(PROJECT_ROOT, "wordpress-plugin-executor"),
+    ),
+    ids=lambda path: str(path.relative_to(PROJECT_ROOT)),
+)
+def test_network_activation_uses_callback_argument(path: Path) -> None:
+    _assert_network_activation_guidance(path)
+
+
+def test_network_activation_rejects_stored_status_on_one_surface(tmp_path: Path) -> None:
+    root = _copy_surfaces(tmp_path)
+    path = root / ".agents/skills/wordpress-plugin-executor/SKILL.md"
+    _replace(
+        path,
+        "branch on it during activation",
+        "branch on `is_plugin_active_for_network()` during activation",
+    )
+
+    with pytest.raises(AssertionError, match="uses stored network status during activation"):
+        _assert_network_activation_guidance(path)
+    _assert_failure(root, str(path.relative_to(root)), "body")
+
+
 def test_live_distribution_is_connected_and_exact() -> None:
     result = _run(PROJECT_ROOT)
 
