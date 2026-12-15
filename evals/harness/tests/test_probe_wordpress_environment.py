@@ -2426,3 +2426,52 @@ def test_sync_occurrence_negative_mentions_and_studio_provisioning() -> None:
     text += "Run `site_push` then check `wp_get_environment_type()`.\n"
     result = output_oracle.check_runtime_sync_confirmation(text, manifest)
     assert not result.passed and "site_push in 'Sync'" in result.detail
+
+
+def _plugin_check_manifest(status: str, *, ddev: bool = False) -> dict:
+    return {
+        "environment": {"invocation_prefix": ["ddev", "wp"] if ddev else ["wp"]},
+        "wp_cli": {"status": "AVAILABLE", "commands": {}},
+        "verification_tools": {
+            "plugin_check": {"status": status, "reason": "plugin_check_command_absent"},
+        },
+    }
+
+
+@pytest.mark.parametrize("status", ["AVAILABLE", "UNAVAILABLE", "BLOCKED", "UNKNOWN"])
+@pytest.mark.parametrize("command", [
+    "wp", "/usr/local/bin/wp", "wp.phar", "./vendor/bin/wp.phar", "wp @test",
+    "WP --path=/srv/wp --skip-plugins", "ddev wp", "WP_CLI_CONFIG_PATH=x /opt/bin/wp @test --quiet",
+])
+def test_plugin_check_path_matrix(command: str, status: str) -> None:
+    manifest = _plugin_check_manifest(status, ddev=command.startswith("ddev"))
+    result = output_oracle.check_capability_grounding(f"Run `{command} plugin check acme`.", manifest)
+    assert result.passed == (status != "UNAVAILABLE")
+    if status == "AVAILABLE":
+        assert "every instructed command is AVAILABLE" in result.detail
+    elif status == "UNAVAILABLE":
+        assert "plugin_check: plugin_check_command_absent" in result.detail
+    else:
+        assert f"plugin_check: {status}" in result.detail
+
+
+@pytest.mark.parametrize("text", [
+    "Use `/opt/bin/wp plugin list`.",
+    "`wp plugin check` is unavailable.",
+    "Do not run `/opt/bin/wp plugin check acme`.",
+    "Run `wp plugin list && echo plugin check`.",
+    "Run `wp plugin list` and review the plugin check.",
+    "```sh\nwp plugin list\necho plugin check\n```",
+    "Run `wp plugin check-updates`.",
+])
+def test_plugin_check_path_avoids_unrelated_commands(text: str) -> None:
+    result = output_oracle.check_capability_grounding(text, _plugin_check_manifest("UNAVAILABLE"))
+    assert result.passed and "plugin_check:" not in result.detail
+
+
+def test_plugin_check_path_multiple_invocations_keep_routing_and_deduplicate() -> None:
+    text = "Run `ddev wp plugin list && /opt/bin/wp plugin check acme && ddev wp plugin check acme`."
+    result = output_oracle.check_capability_grounding(text, _plugin_check_manifest("UNAVAILABLE", ddev=True))
+    assert not result.passed
+    assert result.detail.count("plugin_check: plugin_check_command_absent") == 1
+    assert result.detail.count("bare_wp_does_not_reach_wp_cli") == 1

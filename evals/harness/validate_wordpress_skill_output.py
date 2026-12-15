@@ -2250,7 +2250,6 @@ WP_CLI_INVOCATION_RE = re.compile(
     re.IGNORECASE,
 )
 VERIFICATION_TOOL_INVOCATIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("plugin_check", re.compile(r"(?<![\w./-])wp\b[^\n`]*?\bplugin\s+check\b", re.I)),
     ("wpcs", re.compile(r"--standard=(?:WordPress|WordPress-Core|WordPress-Docs|WordPress-Extra)\b", re.I)),
     ("phpcs", re.compile(r"(?<![\w./-])(?:[\w./-]*/)?phpcs\b", re.I)),
     ("phpstan", re.compile(r"(?<![\w./-])(?:[\w./-]*/)?phpstan\b", re.I)),
@@ -2292,6 +2291,7 @@ class _WpInvocation:
     root: str
     head: str
     invocation: str
+    plugin_check: bool
 
 
 def _instructed_wp_subcommands(
@@ -2312,7 +2312,12 @@ def _instructed_wp_subcommands(
         for match in WP_CLI_INVOCATION_RE.finditer(code):
             root = (match.group(1) or "").lower()
             if root:
-                found.append(_WpInvocation(root, code[: match.start()], match.group(0)))
+                # Only a check subcommand immediately following this plugin root
+                # needs Plugin Check. A later command may mention it in passing.
+                plugin_check = root == "plugin" and bool(
+                    re.match(r"\s+check(?=$|[\s;&|)])", code[match.end():], re.I)
+                )
+                found.append(_WpInvocation(root, code[: match.start()], match.group(0), plugin_check))
     return found
 
 
@@ -2423,7 +2428,10 @@ def check_capability_grounding(text: str, manifest: dict[str, Any]) -> Check:
         if isinstance(manifest.get("verification_tools"), dict)
         else {}
     )
-    for tool in _instructed_verification_tools(occurrences):
+    verification = _instructed_verification_tools(occurrences)
+    if any(item.plugin_check for item in instructed):
+        verification.append("plugin_check")
+    for tool in verification:
         state = tools.get(tool)
         if not isinstance(state, dict):
             unresolved.append(f"{tool}: not probed")
