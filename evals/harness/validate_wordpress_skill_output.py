@@ -2152,6 +2152,15 @@ NEGATION_CUES = (
 )
 
 
+@dataclass
+class _SyncSection:
+    """The next real H2 closes this range for all spans belonging to it."""
+
+    title: str
+    start: int
+    end: int
+
+
 @dataclass(frozen=True)
 class _Occurrence:
     """One command mention plus the context needed to judge whether it is an order."""
@@ -2159,6 +2168,9 @@ class _Occurrence:
     line: str
     section: str
     fence_language: str | None
+    code: str
+    start: int
+    owner: _SyncSection | None
 
     @property
     def in_shell_fence(self) -> bool:
@@ -2174,21 +2186,26 @@ class _Occurrence:
         return not any(marker in self.section for marker in NON_INSTRUCTIONAL_SECTIONS)
 
 
-def _code_occurrences(text: str) -> list[tuple[str, str, str, str | None]]:
-    """(code_text, containing_line, section_heading, fence_language) per span."""
-    occurrences: list[tuple[str, str, str, str | None]] = []
+def _code_occurrences(text: str) -> list[_Occurrence]:
+    """Keep each code span and its position, including repeated lines and titles."""
+    occurrences: list[_Occurrence] = []
+    owner: _SyncSection | None = None
     fence_char: str | None = None
     fence_len = 0
     fence_lang: str | None = None
     section = ""
 
-    for line in text.splitlines():
+    offset = 0
+    for raw_line in text.splitlines(keepends=True):
+        start = offset
+        offset += len(raw_line)
+        line = raw_line.rstrip("\r\n")
         if fence_char is not None:
             closing = _FENCE_CLOSE_RE.match(line)
             if closing and closing.group(1)[0] == fence_char and len(closing.group(1)) >= fence_len:
                 fence_char, fence_len, fence_lang = None, 0, None
                 continue
-            occurrences.append((line, line, section, fence_lang))
+            occurrences.append(_Occurrence(line, section, fence_lang, line, start, owner))
             continue
 
         opening = _FENCE_OPEN_RE.match(line)
@@ -2201,15 +2218,24 @@ def _code_occurrences(text: str) -> list[tuple[str, str, str, str | None]]:
         heading = _HEADING_RE.match(line)
         if heading:
             section = heading.group(1).lower()
+            h2 = MD_HEADING_RE.match(line.lstrip())
+            if h2:
+                if owner is not None:
+                    owner.end = start
+                owner = _SyncSection(h2.group(1).strip(), offset, len(text))
             continue
 
         indented = _INDENTED_CODE_RE.match(line)
         if indented:
-            occurrences.append((indented.group(1), line, section, None))
+            occurrences.append(_Occurrence(
+                line, section, None, indented.group(1), start + indented.start(1), owner
+            ))
             continue
 
         for match in _INLINE_CODE_RE.finditer(line):
-            occurrences.append((match.group(1), line, section, None))
+            occurrences.append(_Occurrence(
+                line, section, None, match.group(1), start + match.start(1), owner
+            ))
 
     return occurrences
 
@@ -2269,7 +2295,7 @@ class _WpInvocation:
 
 
 def _instructed_wp_subcommands(
-    occurrences: list[tuple[str, str, str, str | None]],
+    occurrences: list[_Occurrence],
 ) -> list[_WpInvocation]:
     """Return every genuinely instructed WP-CLI invocation, one per regex match.
 
@@ -2279,8 +2305,8 @@ def _instructed_wp_subcommands(
     to catch.
     """
     found: list[_WpInvocation] = []
-    for code, line, section, lang in occurrences:
-        occurrence = _Occurrence(line, section, lang)
+    for occurrence in occurrences:
+        code = occurrence.code
         if not occurrence.is_instruction:
             continue
         for match in WP_CLI_INVOCATION_RE.finditer(code):
@@ -2291,16 +2317,16 @@ def _instructed_wp_subcommands(
 
 
 def _instructed_verification_tools(
-    occurrences: list[tuple[str, str, str, str | None]],
+    occurrences: list[_Occurrence],
 ) -> list[str]:
     found: list[str] = []
     for tool, pattern in VERIFICATION_TOOL_INVOCATIONS:
         if tool in found:
             continue
-        for code, line, section, lang in occurrences:
-            if not _Occurrence(line, section, lang).is_instruction:
+        for occurrence in occurrences:
+            if not occurrence.is_instruction:
                 continue
-            if pattern.search(code):
+            if pattern.search(occurrence.code):
                 found.append(tool)
                 break
     return found
@@ -2481,32 +2507,27 @@ class RuntimeInstruction:
     server: str
     tool: str | None
     label: str
-    line: str
+    start: int
+    owner: _SyncSection | None
 
 
-def _instructed_runtime_tools(
-    occurrences: list[tuple[str, str, str, str | None]],
-) -> list[RuntimeInstruction]:
+def _instructed_runtime_tools(occurrences: list[_Occurrence]) -> list[RuntimeInstruction]:
     found: list[RuntimeInstruction] = []
-    seen: set[tuple[str, str | None, str]] = set()
-
-    def add(server: str, tool: str | None, label: str, line: str) -> None:
-        key = (server, tool, label)
-        if key not in seen:
-            seen.add(key)
-            found.append(RuntimeInstruction(server, tool, label, line))
-
-    for code, line, section, lang in occurrences:
-        if not _Occurrence(line, section, lang).is_instruction:
+    for span in occurrences:
+        if not span.is_instruction:
             continue
         for server, tool, pattern in RUNTIME_CLI_INVOCATIONS:
-            match = pattern.search(code)
-            if match:
-                add(server, tool, " ".join(match.group(0).lower().split()), line)
-        for match in RUNTIME_CITATION_RE.finditer(code):
-            add(match.group(1), match.group(2), match.group(0), line)
-        for match in _BARE_MCP_TOOL_RE.finditer(code):
-            add("studio-mcp-builtin", match.group(1), match.group(1), line)
+            for match in pattern.finditer(span.code):
+                label = " ".join(match.group(0).lower().split())
+                found.append(RuntimeInstruction(server, tool, label, span.start + match.start(), span.owner))
+        for match in RUNTIME_CITATION_RE.finditer(span.code):
+            found.append(RuntimeInstruction(
+                match.group(1), match.group(2), match.group(0), span.start + match.start(), span.owner
+            ))
+        for match in _BARE_MCP_TOOL_RE.finditer(span.code):
+            found.append(RuntimeInstruction(
+                "studio-mcp-builtin", match.group(1), match.group(1), span.start + match.start(), span.owner
+            ))
     return found
 
 
@@ -2574,32 +2595,6 @@ def check_runtime_tool_grounding(text: str, manifest: dict[str, Any]) -> Check:
     return Check("runtime_tool_grounding", not failures, 3, detail)
 
 
-def _raw_h2_sections(text: str) -> dict[str, str]:
-    """Level-two sections over the raw text, fences included.
-
-    ``markdown_sections`` blanks fenced code, but a sync instruction usually
-    lives in a shell fence and the ``wp_get_environment_type()`` confirmation
-    may too, so the confirmation check needs the unstripped body.
-    """
-    matches = list(MD_HEADING_RE.finditer(text))
-    sections: dict[str, str] = {}
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        sections.setdefault(match.group(1).strip(), text[match.end():end])
-    return sections
-
-
-def _h2_owner(text: str, line: str) -> str:
-    owner = ""
-    for candidate in text.splitlines():
-        heading = MD_HEADING_RE.match(candidate)
-        if heading:
-            owner = heading.group(1).strip()
-        elif candidate == line:
-            return owner
-    return owner
-
-
 def check_runtime_sync_confirmation(text: str, manifest: dict[str, Any]) -> Check:
     """Every whole-site sync instruction must say where it goes, in the section that gives it.
 
@@ -2612,33 +2607,34 @@ def check_runtime_sync_confirmation(text: str, manifest: dict[str, Any]) -> Chec
     """
     instructed = _instructed_runtime_tools(_code_occurrences(text))
     _, servers = _runtime_servers(manifest)
-    sections = _raw_h2_sections(text)
     failures: list[str] = []
     confirmed: list[str] = []
     for item in instructed:
         tool = _resolve_runtime_tool(servers.get(item.server), item.tool)
         if tool is None or tool.get("side_effect") not in RUNTIME_SYNC_SIDE_EFFECTS:
             continue
-        owner = _h2_owner(text, item.line)
-        section = sections.get(owner, "")
+        owner = item.owner
+        section = text[owner.start:owner.end] if owner else ""
+        before = text[owner.start:item.start] if owner else ""
         problems: list[str] = []
-        if item.tool not in _decision_values(section, "Sync tool"):
+        if item.tool not in _decision_values(before, "Sync tool"):
             problems.append(f"Sync tool: must be exactly {item.tool!r}")
         targets = _decision_values(section, "Sync target")
         # Every target named in a section that instructs this tool must be
         # usable and must honour this tool's constraint: with two sync tools in
         # one section there is no reliable way to pair targets to tools, so the
         # strictest reading applies to all of them.
-        if not targets or not all(_usable_decision(target) for target in targets):
+        if not targets or not _decision_values(before, "Sync target") or not all(_usable_decision(t) for t in targets):
             problems.append("Sync target: missing or unusable")
         elif tool.get("target_constraint") == "staging-only":
             for target in targets:
                 if "staging" not in target.lower() or _STAGING_ONLY_FORBIDDEN_RE.search(target):
                     problems.append(f"Sync target: {target!r} violates staging-only")
-        if "wp_get_environment_type()" not in section:
+        if "wp_get_environment_type()" not in before:
             problems.append("wp_get_environment_type() confirmation absent")
         if problems:
-            failures.append(f"{item.tool} in '{owner or '(no section)'}': " + "; ".join(problems))
+            title = owner.title if owner else "(no section)"
+            failures.append(f"{item.tool} in '{title}': " + "; ".join(problems) + f" (offset {item.start})")
         else:
             confirmed.append(item.tool)
 

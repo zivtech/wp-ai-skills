@@ -2377,3 +2377,52 @@ def test_validate_output_runs_both_runtime_checks_only_with_a_manifest() -> None
     ids_with = {check["id"] for check in with_manifest["checks"]}
     assert {"runtime_tool_grounding", "runtime_sync_confirmation"}.isdisjoint(ids_without)
     assert {"runtime_tool_grounding", "runtime_sync_confirmation"} <= ids_with
+
+
+@pytest.mark.parametrize("title", ["Cutover", "Transform And Execution Plan"])
+def test_sync_occurrence_repeated_push_needs_its_own_section(title: str) -> None:
+    candidate = _CONFIRMED_PUSH + f"## {title}\n\n```sh\nddev push pressable\n```\n"
+    result = output_oracle.check_runtime_sync_confirmation(candidate, _runtime_manifest("ddev-pressable"))
+    assert not result.passed
+    assert f"in '{title}'" in result.detail
+    assert "Sync target: missing" in result.detail
+    assert "wp_get_environment_type() confirmation absent" in result.detail
+
+
+@pytest.mark.parametrize("separator", ["\n", " && "])
+def test_sync_occurrence_confirmation_after_command_fails(separator: str) -> None:
+    prefix = _CONFIRMED_PUSH.split("ddev wp eval")[0]
+    candidate = prefix + f"ddev push pressable{separator}ddev wp eval 'echo wp_get_environment_type();'\n```\n"
+    result = output_oracle.check_runtime_sync_confirmation(candidate, _runtime_manifest("ddev-pressable"))
+    assert not result.passed
+    assert "wp_get_environment_type() confirmation absent" in result.detail
+
+
+def test_sync_occurrence_records_must_precede_command() -> None:
+    text = "## Sync\nCheck `wp_get_environment_type()` then `ddev push pressable`.\n"
+    text += "Sync tool: ddev push pressable\nSync target: staging\n"
+    result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert not result.passed
+    assert "Sync tool:" in result.detail and "Sync target:" in result.detail
+
+
+def test_sync_occurrence_shared_preamble_and_duplicate_valid_sections() -> None:
+    pair = _CONFIRMED_PUSH.replace("Sync target:", "Sync tool: ddev pull pressable\nSync target:")
+    pair = pair.replace("ddev wp eval", "## A shell comment\nddev wp eval")
+    pair = pair.replace("ddev push pressable\n```", "ddev pull pressable\nddev push pressable\n```")
+    manifest = _runtime_manifest("ddev-pressable")
+    result = output_oracle.check_runtime_sync_confirmation((pair + pair).replace("\n", "\r\n"), manifest)
+    assert result.passed and "ddev pull pressable" in result.detail
+    assert "ddev push pressable" in result.detail
+    unsafe = output_oracle.check_runtime_sync_confirmation(pair + "Sync target: staging prod\n", manifest)
+    assert not unsafe.passed and "violates staging-only" in unsafe.detail
+
+
+def test_sync_occurrence_negative_mentions_and_studio_provisioning() -> None:
+    text = "## Setup\nDo not run `ddev push pressable`.\nUse `site_create`.\n"
+    manifest = _runtime_manifest("ddev-pressable", "studio-mcp-builtin")
+    assert output_oracle.check_runtime_sync_confirmation(text, manifest).passed
+    text += "## Sync\nSync tool: site_push\nSync target: sample staging\n"
+    text += "Run `site_push` then check `wp_get_environment_type()`.\n"
+    result = output_oracle.check_runtime_sync_confirmation(text, manifest)
+    assert not result.passed and "site_push in 'Sync'" in result.detail
