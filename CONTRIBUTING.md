@@ -194,7 +194,11 @@ the skill text tells the model to do, not by a sandbox.
 
 Use Python 3.13.9 and uv 0.9.27. The locked Python environment is canonical;
 the pinned Composer toolchain is also required for the full API and security
-gates.
+gates. After a change to `evals/harness/php-tools/composer.lock`, rerun
+the Composer install below in the checkout your skills use before checking
+any submissions. The harness-only installer syncs Python dependencies and
+leaves existing PHP tools in place. Verify the installed packages with
+`composer --no-plugins --no-scripts audit --working-dir evals/harness/php-tools`.
 
 Regenerate the checksum manifest after any intentional change to a tracked
 distribution surface, then run the locked validation sequence:
