@@ -2245,7 +2245,8 @@ def _code_occurrences(text: str) -> list[_Occurrence]:
 # ``/usr/local/bin/wp ability list`` was invisible.
 WP_CLI_INVOCATION_RE = re.compile(
     r"(?:(?<=^)|(?<=[\s;&|(]))(?:[\w./-]*/)?wp(?:\.phar)?\b"
-    r"(?:\s+@[\w.-]+)?(?:\s+--[\w-]+(?:=\S+)?)*"
+    r"(?:\s+@[\w.-]+)?"
+    r"""(?:\s+--[\w-]+(?:=(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s'";&|]+))?)*"""
     r"\s+([a-z][a-z0-9-]*)",
     re.IGNORECASE,
 )
@@ -2505,7 +2506,8 @@ _BARE_MCP_TOOL_RE = re.compile(
 )
 
 # A staging-only tool may not be pointed at anything that reads as production.
-_STAGING_ONLY_FORBIDDEN_RE = re.compile(r"\b(?:production|prod|live)\b", re.I)
+_STAGING_ONLY_FORBIDDEN_RE = re.compile(r"(?<![^\W_])(?:production|prod|live)(?![^\W_])", re.I)
+_STAGING_TARGET_RE = re.compile(r"(?<![^\W_])staging(?![^\W_])", re.I)
 
 
 @dataclass(frozen=True)
@@ -2636,9 +2638,12 @@ def check_runtime_sync_confirmation(text: str, manifest: dict[str, Any]) -> Chec
             problems.append("Sync target: missing or unusable")
         elif tool.get("target_constraint") == "staging-only":
             for target in targets:
-                if "staging" not in target.lower() or _STAGING_ONLY_FORBIDDEN_RE.search(target):
+                if not _STAGING_TARGET_RE.search(target) or _STAGING_ONLY_FORBIDDEN_RE.search(target):
                     problems.append(f"Sync target: {target!r} violates staging-only")
-        if "wp_get_environment_type()" not in before:
+        if not any(
+            "wp_get_environment_type()" in line and not line.lstrip().startswith(("#", "//", "<!--"))
+            for line in before.splitlines()
+        ):
             problems.append("wp_get_environment_type() confirmation absent")
         if problems:
             title = owner.title if owner else "(no section)"

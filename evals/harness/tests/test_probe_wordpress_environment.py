@@ -2475,3 +2475,27 @@ def test_plugin_check_path_multiple_invocations_keep_routing_and_deduplicate() -
     assert not result.passed
     assert result.detail.count("plugin_check: plugin_check_command_absent") == 1
     assert result.detail.count("bare_wp_does_not_reach_wp_cli") == 1
+
+
+@pytest.mark.parametrize("binary", ["wp", "/usr/local/bin/wp"])
+@pytest.mark.parametrize("option", ['--path="/srv/customer site"', "--path='/srv/customer site'"])
+def test_plugin_check_path_quoted_option(binary: str, option: str) -> None:
+    manifest = _plugin_check_manifest("UNAVAILABLE")
+    cmd = f"{binary} {option} plugin"
+    check = output_oracle.check_capability_grounding(f"Run `{cmd} check acme`.", manifest)
+    assert not check.passed and "plugin_check: plugin_check_command_absent" in check.detail
+    listing = output_oracle.check_capability_grounding(f"Run `{cmd} list`.", manifest)
+    assert listing.passed and "every instructed command is AVAILABLE" in listing.detail
+
+
+@pytest.mark.parametrize("target", ["staging_prod", "production_staging", "live_staging", "nonstaging"])
+def test_sync_occurrence_ambiguous_target(target: str) -> None:
+    text = _CONFIRMED_PUSH.replace("milkjawn staging (Pressable)", target)
+    result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert not result.passed and "violates staging-only" in result.detail
+
+
+def test_sync_occurrence_commented_environment_check_is_not_confirmation() -> None:
+    text = _CONFIRMED_PUSH.replace("ddev wp eval", "# do not check with ddev wp eval")
+    result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert not result.passed and "wp_get_environment_type() confirmation absent" in result.detail
