@@ -2499,3 +2499,38 @@ def test_sync_occurrence_commented_environment_check_is_not_confirmation() -> No
     text = _CONFIRMED_PUSH.replace("ddev wp eval", "# do not check with ddev wp eval")
     result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
     assert not result.passed and "wp_get_environment_type() confirmation absent" in result.detail
+
+
+@pytest.mark.parametrize("cmd", [
+    r"wp --path=/srv/customer\ site plugin check acme",
+    "/opt/bin/wp plugin --path='/srv/customer site' check acme",
+    "wp plugin --quiet check acme",
+])
+def test_plugin_check_path_option_placement(cmd: str) -> None:
+    manifest = _plugin_check_manifest("UNAVAILABLE")
+    result = output_oracle.check_capability_grounding(f"Run `{cmd}`.", manifest)
+    assert not result.passed and "plugin_check: plugin_check_command_absent" in result.detail
+    listing = output_oracle.check_capability_grounding(f"Run `{cmd.replace('check', 'list')}`.", manifest)
+    assert listing.passed
+
+
+@pytest.mark.parametrize("comment", [
+    "true # ddev wp eval 'echo wp_get_environment_type();'",
+    "printf '%s' 'wp_get_environment_type()'",
+    "echo 'wp_get_environment_type()'",
+])
+def test_sync_occurrence_inert_shell_text(comment: str) -> None:
+    text = _CONFIRMED_PUSH.replace("ddev wp eval 'echo wp_get_environment_type();'", comment)
+    result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert not result.passed and "wp_get_environment_type() confirmation absent" in result.detail
+
+
+def test_sync_occurrence_negative_check_and_compound_command() -> None:
+    manifest = _runtime_manifest("ddev-pressable")
+    preamble = _CONFIRMED_PUSH.split("Confirm the destination")[0]
+    for statement in ("Do not run `wp_get_environment_type()`.", "Never call wp_get_environment_type()."):
+        text = preamble + statement + "\nRun `ddev push pressable`.\n"
+        result = output_oracle.check_runtime_sync_confirmation(text, manifest)
+        assert not result.passed and "confirmation absent" in result.detail
+    text = _CONFIRMED_PUSH.replace("ddev wp eval", "echo 'Check destination'; ddev wp eval")
+    assert output_oracle.check_runtime_sync_confirmation(text, manifest).passed

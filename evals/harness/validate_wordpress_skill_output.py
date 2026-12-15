@@ -2243,13 +2243,15 @@ def _code_occurrences(text: str) -> list[_Occurrence]:
 # ``wp`` may be an absolute path, may be preceded by an environment prefix, and
 # may be capitalised in prose. The old lookbehind rejected ``/`` outright, so
 # ``/usr/local/bin/wp ability list`` was invisible.
+# Recognize one WP-CLI option token, including quoted or escaped spaces.
+_WP_OPTIONS = r"""(?:\s+--[\w-]+(?:=(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:[^\s'";&|\\]|\\.)+))?)*"""
 WP_CLI_INVOCATION_RE = re.compile(
     r"(?:(?<=^)|(?<=[\s;&|(]))(?:[\w./-]*/)?wp(?:\.phar)?\b"
-    r"(?:\s+@[\w.-]+)?"
-    r"""(?:\s+--[\w-]+(?:=(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s'";&|]+))?)*"""
+    rf"(?:\s+@[\w.-]+)?{_WP_OPTIONS}"
     r"\s+([a-z][a-z0-9-]*)",
     re.IGNORECASE,
 )
+_PLUGIN_CHECK_TAIL = re.compile(rf"{_WP_OPTIONS}\s+check(?=$|[\s;&|)])", re.I)
 VERIFICATION_TOOL_INVOCATIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("wpcs", re.compile(r"--standard=(?:WordPress|WordPress-Core|WordPress-Docs|WordPress-Extra)\b", re.I)),
     ("phpcs", re.compile(r"(?<![\w./-])(?:[\w./-]*/)?phpcs\b", re.I)),
@@ -2316,7 +2318,7 @@ def _instructed_wp_subcommands(
                 # Only a check subcommand immediately following this plugin root
                 # needs Plugin Check. A later command may mention it in passing.
                 plugin_check = root == "plugin" and bool(
-                    re.match(r"\s+check(?=$|[\s;&|)])", code[match.end():], re.I)
+                    _PLUGIN_CHECK_TAIL.match(code, match.end())
                 )
                 found.append(_WpInvocation(root, code[: match.start()], match.group(0), plugin_check))
     return found
@@ -2605,6 +2607,29 @@ def check_runtime_tool_grounding(text: str, manifest: dict[str, Any]) -> Check:
     return Check("runtime_tool_grounding", not failures, 3, detail)
 
 
+def _has_environment_check(before: str) -> bool:
+    """Exclude comments and literal shell output from the pre-write evidence.
+
+    This validates the written confirmation step. It cannot prove the command
+    actually ran or interpret an arbitrary shell program.
+    """
+    for line in before.splitlines():
+        if "wp_get_environment_type()" not in line:
+            continue
+        if line.lstrip().startswith(("#", "//", "<!--")):
+            continue
+        step = re.split(r"\s+#", line, maxsplit=1)[0]
+        for command in re.split(r"(?:;|&&|\|\|)\s+", step):
+            if "wp_get_environment_type()" not in command:
+                continue
+            if re.match(r"^\s*(?:echo|printf)\s", command):
+                continue
+            if any(cue in command.lower() for cue in NEGATION_CUES):
+                continue
+            return True
+    return False
+
+
 def check_runtime_sync_confirmation(text: str, manifest: dict[str, Any]) -> Check:
     """Every whole-site sync instruction must say where it goes, in the section that gives it.
 
@@ -2640,10 +2665,7 @@ def check_runtime_sync_confirmation(text: str, manifest: dict[str, Any]) -> Chec
             for target in targets:
                 if not _STAGING_TARGET_RE.search(target) or _STAGING_ONLY_FORBIDDEN_RE.search(target):
                     problems.append(f"Sync target: {target!r} violates staging-only")
-        if not any(
-            "wp_get_environment_type()" in line and not line.lstrip().startswith(("#", "//", "<!--"))
-            for line in before.splitlines()
-        ):
+        if not _has_environment_check(before):
             problems.append("wp_get_environment_type() confirmation absent")
         if problems:
             title = owner.title if owner else "(no section)"
