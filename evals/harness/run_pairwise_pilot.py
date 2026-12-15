@@ -23,6 +23,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+import upstream_candidate as upstream
 from validity_gate import classify_output
 from pairwise_judge import (
     make_pairings, build_judge_prompt, parse_preference, to_preference,
@@ -50,12 +51,7 @@ ZIVTECH_AGENTS = {
     "content-model-ambiguous": "wordpress-content-model-planner",
     "performance-ops-clean": "wordpress-performance-critic",
 }
-UPSTREAM_SKILLS = {
-    "security-boundary-risk": "wp-plugin-development",
-    "block-development-risk": "wp-block-development",
-    "content-model-ambiguous": "wp-rest-api",
-    "performance-ops-clean": "wp-performance",
-}
+UPSTREAM_SKILLS = upstream.UPSTREAM_SKILLS
 DEFAULT_UPSTREAM_PROJECT = Path("/tmp/wp-agent-skills-pilot-project")
 AC1_FLOOR = 0.70
 
@@ -234,8 +230,7 @@ def build_condition_prompt(condition, fixture_id, ftext, upstream_project):  # p
         base = (SUITE_DIR / "baselines" / f"{condition}.md").read_text(encoding="utf-8")
         return f"{base.strip()}\n\n---\n\nUse this fixture:\n\n{ftext.strip()}", None
     if condition == "raw_upstream_candidate":
-        skill = UPSTREAM_SKILLS[fixture_id]
-        skill_md = (upstream_project / ".claude" / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        _, _, skill_md = upstream.reviewed_prompt(upstream_project, fixture_id)
         return f"## Fixture\n\n{ftext.strip()}", skill_md
     if condition == "zivtech_prototype":
         agent = ZIVTECH_AGENTS[fixture_id]
@@ -365,13 +360,18 @@ def main():  # pragma: no cover
     def generate_fn(fixture_id, condition, run_index):
         key = f"r{run_index}__{fixture_id}__{condition}.txt"
         cache = ckpt / "gen" / key
+        raw = condition == "raw_upstream_candidate"
         if cache.exists():
             provenance_counts["current_run_cache"] += 1
             print(f"    (cached) {key}", flush=True)
-            return cache.read_text(encoding="utf-8")
+            return upstream.read_checkpoint(cache, fixture_id) if raw else cache.read_text(encoding="utf-8")
         if gen_from is not None and (gen_from / key).exists():
-            text = (gen_from / key).read_text(encoding="utf-8")
-            cache.write_text(text, encoding="utf-8")  # copy into this run for provenance
+            if raw:
+                text = upstream.read_checkpoint(gen_from / key, fixture_id)
+                upstream.write_checkpoint(cache, fixture_id, text)
+            else:
+                text = (gen_from / key).read_text(encoding="utf-8")
+                cache.write_text(text, encoding="utf-8")
             provenance_counts["reused_from_source"] += 1
             print(f"    (reused from {args.gen_from}) {key}", flush=True)
             return text
@@ -392,7 +392,12 @@ def main():  # pragma: no cover
                 prompt, model=args.generation_model, base=Path(base),
                 agent_prompt_text=agent, timeout_sec=args.timeout_sec)
         provenance_counts["generated_claude_candidate"] += 1
-        cache.write_text(out, encoding="utf-8")  # checkpoint
+        if raw:
+            if _rc != 0 or not out.strip():
+                raise RuntimeError(f"Upstream generation failed for {fixture_id}")
+            upstream.write_checkpoint(cache, fixture_id, out)
+        else:
+            cache.write_text(out, encoding="utf-8")
         return out
 
     judges = [args.judge_1] if args.judge_1 == args.judge_2 else [args.judge_1, args.judge_2]
@@ -426,6 +431,7 @@ def main():  # pragma: no cover
     summary["mode"] = "fast" if args.fast else "full"
     summary["judging"] = "v2-rubric-anchored"
     summary["run_id"] = args.run_id
+    summary["upstream_commit"] = upstream.UPSTREAM_SHA
     summary["generation_models"] = build_generation_models_summary(args, provenance_counts)
     if args.gen_from:
         summary["generations_reused_from"] = args.gen_from

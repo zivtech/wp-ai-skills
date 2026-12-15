@@ -25,6 +25,7 @@ from typing import Any
 
 try:
     import invoke
+    import upstream_candidate as upstream
     from isolation import run_isolated_generation
     from score_with_claude_cli import load_rubric, score_output
     from llm_judge import judge_result_to_dict
@@ -37,8 +38,8 @@ SUITE = "wordpress-skill-candidate-eval"
 SUITE_DIR = ROOT / "evals" / "suites" / SUITE
 RESULTS_DIR = ROOT / "evals" / "results" / SUITE
 DEFAULT_UPSTREAM_PROJECT = Path("/tmp/wp-agent-skills-pilot-project")
-DEFAULT_UPSTREAM_REPO = Path("/tmp/wp-agent-skills-aa735ea")
-UPSTREAM_SHA = "aa735ea7111c7924ee988306bcef70439e17dec9"
+DEFAULT_UPSTREAM_REPO = Path(f"/tmp/wp-agent-skills-{upstream.UPSTREAM_SHA[:7]}")
+UPSTREAM_SHA = upstream.UPSTREAM_SHA
 
 PILOT_FIXTURES = (
     "security-boundary-risk",
@@ -61,12 +62,7 @@ ZIVTECH_AGENTS = {
     "performance-ops-clean": "wordpress-performance-critic",
 }
 
-UPSTREAM_SKILLS = {
-    "security-boundary-risk": "wp-plugin-development",
-    "block-development-risk": "wp-block-development",
-    "content-model-ambiguous": "wp-rest-api",
-    "performance-ops-clean": "wp-performance",
-}
+UPSTREAM_SKILLS = upstream.UPSTREAM_SKILLS
 
 
 @dataclass(frozen=True)
@@ -154,14 +150,8 @@ def upstream_prompt(
     fixture_id: str,
     upstream_project: Path,
 ) -> tuple[str, Path, str, str]:
-    skill = UPSTREAM_SKILLS[fixture_id]
-    prompt_path = upstream_project / ".claude" / "skills" / skill / "SKILL.md"
-    if not prompt_path.exists():
-        raise FileNotFoundError(
-            f"Missing upstream skill prompt for {fixture_id}: {prompt_path}"
-        )
-    prompt = "## Fixture\n\n" + fixture_text.strip()
-    return prompt, prompt_path, skill, prompt_path.read_text(encoding="utf-8")
+    prompt_path, skill, content = upstream.reviewed_prompt(upstream_project, fixture_id)
+    return "## Fixture\n\n" + fixture_text.strip(), prompt_path, skill, content
 
 
 def zivtech_prompt(fixture_text: str, fixture_id: str) -> tuple[str, Path, str, str]:
@@ -278,6 +268,18 @@ def run_generation(
     else:  # pragma: no cover - guarded by CONDITIONS
         raise ValueError(f"Unsupported condition: {task.condition}")
 
+    if args.resume and upstream_skill and any(p.exists() for p in (output_path, metadata_path, score_path)):
+        if not output_path.is_file() or not metadata_path.is_file():
+            raise ValueError("Incomplete upstream checkpoint. Use a fresh run ID.")
+        saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+        data = output_path.read_bytes()
+        if not data.decode("utf-8").strip():
+            raise ValueError("Empty upstream checkpoint. Use a fresh run ID.")
+        required = upstream.identity(task.fixture_id, data)
+        if saved.get("generation_exit_code") != 0 or any(saved.get(k) != v for k, v in required.items()):
+            raise ValueError("Unverified upstream checkpoint. Use a fresh run ID.")
+        return output_path, score_path, metadata_path
+
     if args.resume and output_path.exists() and metadata_path.exists():
         enrich_metadata(
             metadata_path,
@@ -358,7 +360,7 @@ def run_generation(
         "metadata_path": rel(metadata_path),
         "fixture_sha256": sha256_file(fixture_path),
         "rubric_sha256": sha256_file(SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"),
-        "prompt_sha256": sha256_file(prompt_path) if prompt_path else None,
+        "prompt_sha256": upstream.FIXTURE_SHA256[task.fixture_id] if upstream_skill else sha256_file(prompt_path),
         "output_sha256": sha256_file(output_path),
         "judge_output_truncated_before_scoring": len(output) > 12000,
         "generation_command": command,
@@ -672,6 +674,8 @@ def main() -> int:
     if args.runs < 1:
         raise SystemExit("--runs must be >= 1")
 
+    for fixture in PILOT_FIXTURES:
+        upstream.reviewed_prompt(args.upstream_project, fixture)
     args.baseline_cwd.mkdir(parents=True, exist_ok=True)
     run_dir = RESULTS_DIR / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
