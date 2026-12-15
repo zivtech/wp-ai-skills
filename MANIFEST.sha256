@@ -9,7 +9,7 @@ a12b2651e635b7497cca50892efb23f6f5bb950208d120f372f7403d16676719  .agents/skills
 986c812209e8ef9ddbdf6b7564a26e22ccaac9620c3ac9003133a6f7169a21b6  .agents/skills/wordpress-planner.plugin/SKILL.md
 3e9495de28d2de31527d625776c46fffd0187bfe440c2d19afbd5f1a2c020091  .agents/skills/wordpress-planner.theme/SKILL.md
 a03b783001f949030b3f51b95837f73299df65663c02d491179ab0c64ded5abf  .agents/skills/wordpress-planner/SKILL.md
-f98b467d53dc33c08b5ff66c5acdf17f8f75d497c0724a60d786e1cf4202eaa4  .agents/skills/wordpress-plugin-executor/SKILL.md
+f231da9b4952cb0759431337bfa26bb12d419704b3f327fb6dc4bf35f38c1672  .agents/skills/wordpress-plugin-executor/SKILL.md
 695125bff1ffac068771214e84719e08b3e1de6927cfde697f8d51eb2baa2827  .agents/skills/wordpress-security-critic/SKILL.md
 f88157cade42762cc60bd21aae09d855fcb7bf4b89991678eac98b2ce055d941  .agents/skills/wordpress-site-audit/SKILL.md
 fcb770ce4bee40f9e75e51303ed0064ab9fbf389e2be50483720887e4859789a  .agents/skills/wordpress-theme-critic/SKILL.md
@@ -22,7 +22,7 @@ bea6d98e13180a264b4c7f24062277b538e0dd2281aefded50cdcdfc6aa7279b  .claude/agents
 e7280284e086402a4ff03dd10f27c95b82dab803ee0c59506126f4888985d38a  .claude/agents/wordpress-environment-probe.md
 0c4ceb04f429bd972852c85cf5030b493894c24d0d043ddbd3f90ff2fc31fa8c  .claude/agents/wordpress-performance-critic.md
 dfbe4c3da39dff655c406c9b71aa8998b89c60ab8adbcc539cc7552d69c90b25  .claude/agents/wordpress-planner.md
-c8c009ee31172dbf76244d0059c7ce16490ec9b7b65f964c466e260d0dd8c34a  .claude/agents/wordpress-plugin-executor.md
+70f35babcd4694f777d33f7632e6b9be7fa4229953572007ee825174d5cbcad3  .claude/agents/wordpress-plugin-executor.md
 0e63e9c5a0e2c5342782f22da981b02f80f5af62baa5a4a7daed30084390af90  .claude/agents/wordpress-plugin-planner.md
 494719bf91a02847d1c1878e9fec4df828183daa828d045f01bbfcc8eebc22e8  .claude/agents/wordpress-security-critic.md
 9964357be13b19d6ded901b4d652b88203d69f606d82e9e8a28873dc693d2766  .claude/agents/wordpress-site-audit.md
@@ -41,7 +41,7 @@ b89e49774c5bc8fc37ee60c9af2dd3eac7fae72a8aaf2c273df6e3b9a1f39406  .claude/skills
 c5d400c823562fb859fff6891046eafb4329a01112724dc5b3684a5b7b315bc1  .claude/skills/wordpress-planner.plugin/SKILL.md
 cafbd59fec0a84a491a7ccdc3140288df7399ba7eb1d481a1838c74649139d48  .claude/skills/wordpress-planner.theme/SKILL.md
 87dd730f2963ff78b6b079d3603bd4b4318f175099a3e5296d843fde6fc20461  .claude/skills/wordpress-planner/SKILL.md
-2d3f941ed26e52ef6ee9643d9cb09ff2949418344865f641f66d7253186e7288  .claude/skills/wordpress-plugin-executor/SKILL.md
+993cd6a0cf4198b962213f6def5ea34c5565374b04aadc9abf473e620e02ebab  .claude/skills/wordpress-plugin-executor/SKILL.md
 108b5775f01c3d87c4b4b94580aef5ca1cf23b2a5b86ac65e9baf3a3b3ce7dc3  .claude/skills/wordpress-security-critic/SKILL.md
 2c85f163f0136336d54a75b02fda89ef9c78ee4d6a478548c8e246f8beda676a  .claude/skills/wordpress-site-audit/SKILL.md
 04365a0ed27a9cd9318a34ca0b0c37e16d2844d5a114a60a553fe9c80c9af398  .claude/skills/wordpress-theme-critic/SKILL.md
@@ -54,7 +54,7 @@ bfb9fa858cdedd55d337abb8d302b3a9f03587fdec0cf94a60db47daed8f3a1f  .codex/agents/
 50ec11e9a4ecf9653e268950461775c9294459b5b1d808a4e8e080fd916b2e23  .codex/agents/wordpress-environment-probe.toml
 c11bf7acc42624bda8abb069db588dbac377a73c9ca28b713f2f60d2f01085b2  .codex/agents/wordpress-performance-critic.toml
 cb47413f895295573810bf68e16526ac31eafdc2a8d62c1b27ca8b9f701b818b  .codex/agents/wordpress-planner.toml
-58388b6e7dd410f0a668bcd84dad5d994f4e5c6fc09f1a480cf8e79b2c42a097  .codex/agents/wordpress-plugin-executor.toml
+bd6fbfcab83aa7cd438545595362990c0d6186b6c89012dda3131d00bfe64eff  .codex/agents/wordpress-plugin-executor.toml
 b6f1b0a94f57160d7cd0df849ad58a3a0c99543e82eb398430fd8fa77f8a619e  .codex/agents/wordpress-plugin-planner.toml
 5e85d9d298def1b4a9fc92c783ca5434b8eadf6ab93b956fda0815579b484013  .codex/agents/wordpress-security-critic.toml
 73c8035b590945f847c046fdfdb505d2c5e2e23505ae687dfb0ff8a65e0d4e1c  .codex/agents/wordpress-site-audit.toml

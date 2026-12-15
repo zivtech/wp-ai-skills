@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -166,6 +167,53 @@ def test_network_activation_rejects_stored_status_on_one_surface(tmp_path: Path)
     with pytest.raises(AssertionError, match="uses stored network status during activation"):
         _assert_network_activation_guidance(path)
     _assert_failure(root, str(path.relative_to(root)), "body")
+
+
+def _assert_testkit_guidance(body: str) -> None:
+    bullets = [line for line in body.splitlines() if "mantle-framework/testkit" in line]
+    assert len(bullets) == 1, "expected one project-scoped Testkit rule"
+    rule = bullets[0]
+    scope = (
+        "For a standalone plugin, apply this rule only if it already uses "
+        "`mantle-framework/testkit` or its approved migration targets that package."
+    )
+    assert scope in rule, "project scope"
+    assert r"extend `Mantle\Testkit\TestCase`" in rule, "wrong standalone base"
+    assert r"`Mantle\Testing\manager()`" in rule
+    assert "class name" in rule and "filename" in rule
+    assert "`InvoiceTest.php`" in rule and "`class InvoiceTest`" in rule, "discovery mismatch"
+    assert "test and assertion counts" in rule and "including data provider rows" in rule, "provider rows"
+    assert "Treat zero tests or missing cases as a failed migration" in rule, "empty suite"
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        *_skill_paths(PROJECT_ROOT, "wordpress-plugin-executor"),
+        *_agent_paths(PROJECT_ROOT, "wordpress-plugin-executor"),
+    ),
+    ids=lambda path: str(path.relative_to(PROJECT_ROOT)),
+)
+def test_testkit_guidance_reaches_each_executor(path: Path) -> None:
+    body = path.read_text(encoding="utf-8")
+    if path.suffix == ".toml":
+        body = tomllib.loads(body)["developer_instructions"]
+    _assert_testkit_guidance(body)
+
+
+@pytest.mark.parametrize(("source", "replacement", "message"), [
+    (r"Mantle\Testkit\TestCase", r"Mantle\Testing\TestCase", "wrong standalone base"),
+    ("class InvoiceTest", "class Test_Invoice", "discovery mismatch"),
+    ("standalone plugin", "any application", "project scope"),
+    ("including data provider rows", "ignoring data provider rows", "provider rows"),
+    ("failed migration", "successful migration", "empty suite"),
+])
+def test_testkit_guidance_detects_regressions(source: str, replacement: str, message: str) -> None:
+    path, _ = _skill_paths(PROJECT_ROOT, "wordpress-plugin-executor")
+    body = path.read_text(encoding="utf-8")
+    _assert_testkit_guidance(body)
+    with pytest.raises(AssertionError, match=message):
+        _assert_testkit_guidance(body.replace(source, replacement))
 
 
 def test_live_distribution_is_connected_and_exact() -> None:
