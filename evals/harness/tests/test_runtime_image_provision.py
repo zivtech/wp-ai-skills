@@ -33,8 +33,8 @@ def test_core_pin_is_exact():
 def test_plugin_check_pin_is_exact_and_copied_before_generated_artifact():
     item=provision.inventory()["plugin_check"]
     assert item=={
-        "version":"2.0.0","url":"https://downloads.wordpress.org/plugin/plugin-check.2.0.0.zip",
-        "sha256":"d744ee1f93866527aedf7d0a73df40bd87018f02cd5465fa39230bf4c2b3a3fa",
+        "version":"2.2.0","url":"https://downloads.wordpress.org/plugin/plugin-check.2.2.0.zip",
+        "sha256":"c9d26a644c4be2f7eb6223e837b2b38a9780a7873e7db30f49507412d541243b",
         "license":"GPL-2.0-or-later",
     }
     dockerfile=(HARNESS/"runtime-images/wordpress/Dockerfile").read_text(encoding="utf-8")

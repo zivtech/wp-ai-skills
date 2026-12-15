@@ -378,9 +378,9 @@ if [ "$RUN_WP_ENV" -eq 1 ]; then
     skip_step "live wp-env probe" "node, docker, and/or uv not found"
   else
     WP_ENV_SCRATCH="$RUN_DIR/wp-env-live-probe"
-    mkdir -p "$WP_ENV_SCRATCH"
-    printf '%s\n' '{"core": "WordPress/WordPress#7.0.3", "plugins": ["https://downloads.wordpress.org/plugin/plugin-check.zip"], "testsEnvironment": false}' \
-      > "$WP_ENV_SCRATCH/.wp-env.json"
+    run_step "Prepare pinned Plugin Check for wp-env" -- \
+      uv run --locked --extra test python evals/harness/prepare_wp_env_probe.py \
+        "$WP_ENV_SCRATCH" || { finish; exit 1; }
 
     WP_ENV_PORT="$(find_free_tcp_port 2>/dev/null || true)"
     if [ -z "$WP_ENV_PORT" ]; then
@@ -397,6 +397,7 @@ if [ "$RUN_WP_ENV" -eq 1 ]; then
 
     if [ "$wp_env_start_status" -eq 0 ]; then
       run_step "pytest test_probe_wordpress_environment.py (real_wp_env)" -- bash -c "
+        WP_META_SKILLS_REQUIRE_PINNED_PLUGIN_CHECK=1 \
         WP_META_SKILLS_REQUIRE_TOOL=wp-env \
         WP_META_SKILLS_WP_ENV_PATH='$WP_ENV_SCRATCH' \
         uv run --locked --extra test python -m pytest \

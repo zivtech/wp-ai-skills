@@ -963,6 +963,16 @@ def test_pre_body_verification_and_cleanup_failure_preserve_both_and_retained_in
 def test_runtime_smoke_can_provision_full_profile(tmp_path, monkeypatch):
     commands = []
 
+    import runtime_image_provision
+    from zipfile import ZipFile
+
+    def download(item, path, **kwargs):
+        assert item == runtime_image_provision.inventory()["plugin_check"]
+        with ZipFile(path, "w") as archive:
+            archive.writestr("plugin-check/plugin.php", b"main")
+            archive.writestr("plugin-check/cli.php", b"cli")
+
+    monkeypatch.setattr(runtime_image_provision, "download_pinned", download)
     monkeypatch.setattr(smoke.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(smoke.wp_security_gate, "resolve_toolchain", lambda _root: (
         SimpleNamespace(php="/usr/bin/php", phpcs=tmp_path / "vendor/bin/phpcs",
@@ -970,6 +980,10 @@ def test_runtime_smoke_can_provision_full_profile(tmp_path, monkeypatch):
     ))
 
     def fake_run_command(command, cwd, _timeout):
+        if command[-2:] == ["start", "--auto-port"]:
+            config = json.loads((cwd / ".wp-env.json").read_text())
+            assert config["mappings"]["wp-content/plugins/plugin-check"] == "./plugin-check"
+            assert (cwd / "plugin-check/cli.php").read_bytes() == b"cli"
         commands.append((command, cwd))
         return smoke.CommandRun(command, str(cwd), 0, "ok", "", 0.01)
 
@@ -996,7 +1010,7 @@ def test_runtime_smoke_can_provision_full_profile(tmp_path, monkeypatch):
     assert not (Path(result["runtime_root"]) / "composer.json").exists()
     assert commands[0][0][:2] == ["/usr/bin/php", str(tmp_path / "vendor/bin/phpcs")]
     assert commands[2][0][-3:] == ["plugin", "activate", "acme-runtime-smoke"]
-    assert commands[3][0][-4:] == ["plugin", "install", "plugin-check", "--activate"]
+    assert commands[3][0][-3:] == ["plugin", "activate", "plugin-check"]
 
 
 def test_runtime_smoke_uses_existing_artifact_and_records_ability_smoke(tmp_path, monkeypatch):

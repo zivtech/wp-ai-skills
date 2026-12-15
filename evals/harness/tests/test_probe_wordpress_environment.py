@@ -592,6 +592,13 @@ def test_scenario_c_live_wp_env_probe_invariants() -> None:
     assert manifest["wp_cli"]["status"] == "AVAILABLE"
     assert manifest["capabilities"]["can_run_wp_cli"] is True
     assert manifest["capabilities"]["can_run_plugin_check"] is True
+    if os.environ.get("WP_META_SKILLS_REQUIRE_PINNED_PLUGIN_CHECK") == "1":
+        import runtime_image_provision
+
+        assert {
+            "name": "plugin-check", "activation_state": "active",
+            "version": runtime_image_provision.inventory()["plugin_check"]["version"],
+        } in manifest["wordpress"]["active_plugins"]
     assert manifest["wordpress"]["is_installed"] is True
     assert manifest["wordpress"]["is_multisite"] is False
     php_rows = [

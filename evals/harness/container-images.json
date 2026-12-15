@@ -65,9 +65,15 @@
   "sha256": "dc10592da9b580c7525632850e0cced371b13081853ac29afe93b5d5bb00db98"
  },
  "plugin_check": {
-  "version": "2.0.0",
-  "url": "https://downloads.wordpress.org/plugin/plugin-check.2.0.0.zip",
-  "sha256": "d744ee1f93866527aedf7d0a73df40bd87018f02cd5465fa39230bf4c2b3a3fa",
+  "version": "2.2.0",
+  "url": "https://downloads.wordpress.org/plugin/plugin-check.2.2.0.zip",
+  "sha256": "c9d26a644c4be2f7eb6223e837b2b38a9780a7873e7db30f49507412d541243b",
+  "license": "GPL-2.0-or-later"
+ },
+ "mcp_adapter": {
+  "version": "0.7.3",
+  "url": "https://github.com/WordPress/mcp-adapter/releases/download/v0.7.3/mcp-adapter.zip",
+  "sha256": "425fe58a58a4ab938d8135556c8baf272f11cd2622b49b3ddfed43cdebff942d",
   "license": "GPL-2.0-or-later"
  },
  "wp_cli_binary": {

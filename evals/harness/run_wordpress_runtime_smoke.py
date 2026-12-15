@@ -38,6 +38,7 @@ import artifact_execution_graph
 import artifact_layout
 import artifact_staging
 import isolated_runtime_contract
+import prepare_wp_env_probe
 import runtime_artifact_pipeline
 import runtime_assertions
 import validate_wordpress_artifact
@@ -54,7 +55,6 @@ from workspace_lease import validate_output_parent
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS_ROOT = ROOT / "evals" / "results" / "wordpress-skill-candidate-eval"
 DEFAULT_RUN_ID = "wp-env-runtime-smoke"
-MCP_ADAPTER_PLUGIN_ZIP = "https://github.com/WordPress/mcp-adapter/releases/latest/download/mcp-adapter.zip"
 PHP_TOOLS_ROOT = ROOT / "evals" / "harness" / "php-tools"
 
 
@@ -2376,18 +2376,23 @@ def run_smoke(
             block_build_smoke,block_build_gate,block_runtime_artifact_gate,
         )
         if npx and build_ready:
+            use_adapter = bool(mcp_adapter_smoke and mcp_adapter_static_gate
+                               and mcp_adapter_static_gate.get("status") == "pass")
+            prepare_wp_env_probe.stage_fixture_plugins(
+                temp_root, plugin_check=provision_full_profile, mcp_adapter=use_adapter,
+            )
             start = run_command([npx, "--yes", "@wordpress/env", "start", "--auto-port"], temp_root, timeout_sec)
             if start.ok:
                 activation = run_command(wp_env_cli_command(npx, "plugin", "activate", plugin_dir.name), temp_root, timeout_sec)
                 if provision_full_profile:
                     provisioning["plugin_check_install"] = run_command(
-                        wp_env_cli_command(npx, "plugin", "install", "plugin-check", "--activate"),
+                        wp_env_cli_command(npx, "plugin", "activate", "plugin-check"),
                         temp_root,
                         timeout_sec,
                     )
-                if activation.ok and mcp_adapter_smoke and mcp_adapter_static_gate and mcp_adapter_static_gate.get("status") == "pass":
+                if activation.ok and use_adapter:
                     mcp_adapter_install = run_command(
-                        wp_env_cli_command(npx, "plugin", "install", MCP_ADAPTER_PLUGIN_ZIP, "--activate"),
+                        wp_env_cli_command(npx, "plugin", "activate", "mcp-adapter"),
                         temp_root,
                         timeout_sec,
                     )
