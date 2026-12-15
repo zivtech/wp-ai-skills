@@ -2563,3 +2563,10 @@ def test_sync_occurrence_affirmative_inline_evidence(statement: str) -> None:
     text = preamble + statement + "\nRun `ddev push pressable`.\n"
     check = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
     assert check.passed, check.detail
+
+
+@pytest.mark.parametrize("intro", ["Do not push until verified", "Skip unrelated output"])
+def test_sync_occurrence_negation_in_previous_command(intro: str) -> None:
+    text = _CONFIRMED_PUSH.replace("ddev wp eval", f"echo '{intro}'; ddev wp eval")
+    result = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert result.passed, result.detail
