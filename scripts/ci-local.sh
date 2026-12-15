@@ -65,6 +65,9 @@ log() { printf '%s\n' "$*" | tee -a "$SUMMARY" >&2; }
 
 record_step() {
   local name="$1" status="$2" seconds="$3"
+  if [ "$status" = "FAIL" ]; then
+    OVERALL_STATUS=1
+  fi
   STEP_NAMES+=("$name")
   STEP_STATUSES+=("$status")
   STEP_SECONDS+=("$seconds")
@@ -73,11 +76,16 @@ record_step() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# run_step NAME -- CMD...
-# Runs CMD, logging output to $RUN_DIR/<slug>.log. Records PASS/FAIL and, on
+# run_step NAME [--pytest-shard] -- CMD...
+# Runs CMD, logging output to $RUN_DIR/<slug>.log. Records PASS/FAIL/SKIP and, on
 # FAIL with STOP_ON_FAILURE=1, stops the whole run after printing a summary.
 run_step() {
   local name="$1"; shift
+  local pytest_shard=0
+  if [ "${1:-}" = "--pytest-shard" ]; then
+    pytest_shard=1
+    shift
+  fi
   if [ "${1:-}" = "--" ]; then shift; fi
   local slug
   slug="$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '-' | tr -s '-' | sed 's/^-//; s/-$//')"
@@ -88,6 +96,14 @@ run_step() {
   start=$(date +%s)
   if "$@" >"$logfile" 2>&1; then
     local elapsed=$(( $(date +%s) - start ))
+    # Inspect the final pytest count only after a successful exit. A
+    # collection error or an empty selection still follows the FAIL path.
+    local skipped_summary='^[1-9][0-9]* skipped(, [0-9]+ (deselected|warnings?))* in '
+    if [ "$pytest_shard" -eq 1 ] && [[ "$(tail -n 1 "$logfile")" =~ $skipped_summary ]]; then
+      log "    SKIP — all selected tests skipped — log: $logfile"
+      record_step "$name" "SKIP" "$elapsed"
+      return 0
+    fi
     log "    PASS (${elapsed}s) — log: $logfile"
     record_step "$name" "PASS" "$elapsed"
     return 0
@@ -98,7 +114,6 @@ run_step() {
     log "    --- last 40 lines ---"
     tail -n 40 "$logfile" | sed 's/^/    /' | tee -a "$SUMMARY" >&2
     record_step "$name" "FAIL" "$elapsed"
-    OVERALL_STATUS=1
     return 1
   fi
 }
@@ -261,17 +276,10 @@ fi
 #     image digests (amd64 AND arm64) for the node/composer/python
 #     provisioning images, so arm64 alone is not a blocker and no
 #     `--platform linux/amd64` emulation is needed for those images.
-#   - Operating system: evals/harness/tests/test_sandbox_proxy_supervisor_contract.py
-#     defines `docker_ready()` as `platform.system() == "Linux"` (nothing
-#     else), and every docker_sandbox/docker_generated_runtime test is
-#     `skipif(not docker_ready())`. On macOS this is `platform.system() ==
-#     "Darwin"`, so EVERY test in both shards is skipped — confirmed on this
-#     machine: 35 skipped / 3069 deselected (docker_sandbox), 5 skipped / 3099
-#     deselected (docker_generated_runtime), 0 actually executed. This is an
-#     OS gate, not an image-availability gate: `--platform linux/amd64`
-#     emulation cannot satisfy it, because `platform.system()` reports the
-#     host kernel, not the container's platform. This script does not fake a
-#     pass here — see the SKIP counts printed below.
+#   - Operating system: all docker_sandbox tests require Linux through their
+#     docker_ready() checks. Both live fixtures used by docker_generated_runtime
+#     in test_wp_staged_runtime_docker.py also require Linux. If either shard
+#     gains portable tests, preserve their execution before changing this gate.
 #
 # What this script does NOT reproduce even with --docker, and why:
 #   - the GitHub-hosted sandbox-feasibility job's `apt-get install tcpdump`
@@ -300,23 +308,22 @@ if [ "$RUN_DOCKER" -eq 1 ]; then
     HOST_OS="$(uname -s)"
     log ""
     log "Docker host: $HOST_OS / $HOST_ARCH"
-    if [ "$HOST_OS" != "Linux" ]; then
-      log "Non-Linux host: docker_sandbox and docker_generated_runtime pytest"
-      log "content is gated by docker_ready() == (platform.system() == 'Linux')"
-      log "in test_sandbox_proxy_supervisor_contract.py, independent of Docker"
-      log "or image architecture. Every test in both shards will be skipped"
-      log "below, not faked as a pass — see the pytest skip counts."
+    SANDBOX_STEP="sandbox-feasibility pytest (docker_boundary and docker_sandbox)"
+    GENERATED_RUNTIME_STEP="generated-runtime-boundary pytest (docker_boundary and docker_generated_runtime)"
+    if [ "$HOST_OS" = "Linux" ]; then
+      run_step "$SANDBOX_STEP" --pytest-shard -- \
+        uv run --locked --extra test python -m pytest \
+          -m 'docker_boundary and docker_sandbox and not live_provider' \
+          evals/harness/tests -q --color=no || true
+
+      run_step "$GENERATED_RUNTIME_STEP" --pytest-shard -- \
+        uv run --locked --extra test python -m pytest \
+          -m 'docker_boundary and docker_generated_runtime and not live_provider' \
+          evals/harness/tests -q --color=no || true
+    else
+      skip_step "$SANDBOX_STEP" "non-Linux host: all selected sandbox tests require Linux Docker"
+      skip_step "$GENERATED_RUNTIME_STEP" "non-Linux host: all selected generated-runtime tests require Linux Docker"
     fi
-
-    run_step "sandbox-feasibility pytest (docker_boundary and docker_sandbox)" -- \
-      uv run --locked --extra test python -m pytest \
-        -m 'docker_boundary and docker_sandbox and not live_provider' \
-        evals/harness/tests -q || true
-
-    run_step "generated-runtime-boundary pytest (docker_boundary and docker_generated_runtime)" -- \
-      uv run --locked --extra test python -m pytest \
-        -m 'docker_boundary and docker_generated_runtime and not live_provider' \
-        evals/harness/tests -q || true
 
     shopt -s nullglob
     handoff_manifests=(evals/handoff/*/provenance.json)
