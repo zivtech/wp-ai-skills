@@ -2608,25 +2608,26 @@ def check_runtime_tool_grounding(text: str, manifest: dict[str, Any]) -> Check:
 
 
 def _has_environment_check(before: str) -> bool:
-    """Exclude comments and literal shell output from the pre-write evidence.
-
-    This validates the written confirmation step. It cannot prove the command
-    actually ran or interpret an arbitrary shell program.
-    """
+    """Look for affirmative pre-write evidence, without claiming shell execution."""
     for line in before.splitlines():
         if "wp_get_environment_type()" not in line:
             continue
+        if any(cue in line.lower() for cue in NEGATION_CUES):
+            continue
+        if re.search(r"(?<![\w-])(?:skip(?:ped|ping)?|omit(?:ted|ting)?)(?![\w-])", line, re.I):
+            continue
         if line.lstrip().startswith(("#", "//", "<!--")):
             continue
-        step = re.split(r"\s+#", line, maxsplit=1)[0]
-        for command in re.split(r"(?:;|&&|\|\|)\s+", step):
-            if "wp_get_environment_type()" not in command:
-                continue
-            if re.match(r"^\s*(?:echo|printf)\s", command):
-                continue
-            if any(cue in command.lower() for cue in NEGATION_CUES):
-                continue
-            return True
+        # Evaluate literal shell output at the start of its own Markdown
+        # span. Introductory prose such as "Run" is outside that command.
+        spans = _INLINE_CODE_RE.split(line)
+        for span in spans:
+            step = re.split(r"\s+#", span, maxsplit=1)[0]
+            for command in re.split(r"(?:;|&&|\|\|)\s+", step):
+                if "wp_get_environment_type()" not in command:
+                    continue
+                if not re.match(r"^\s*(?:#|//|<!--|(?:echo|printf)\s)", command):
+                    return True
     return False
 
 

@@ -2534,3 +2534,32 @@ def test_sync_occurrence_negative_check_and_compound_command() -> None:
         assert not result.passed and "confirmation absent" in result.detail
     text = _CONFIRMED_PUSH.replace("ddev wp eval", "echo 'Check destination'; ddev wp eval")
     assert output_oracle.check_runtime_sync_confirmation(text, manifest).passed
+
+
+@pytest.mark.parametrize("statement", [
+    "Run `echo 'wp_get_environment_type()'`.",
+    "Print `printf %s 'wp_get_environment_type()'`.",
+    "Skip the `wp_get_environment_type()` check.",
+    "Omit `wp_get_environment_type()` here.",
+    "The `wp_get_environment_type()` check was skipped.",
+    "Run `# wp_get_environment_type()`.",
+])
+def test_sync_occurrence_inert_inline_evidence(statement: str) -> None:
+    preamble = _CONFIRMED_PUSH.split("Confirm the destination")[0]
+    text = preamble + statement + "\nRun `ddev push pressable`.\n"
+    check = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert not check.passed and "confirmation absent" in check.detail
+
+
+@pytest.mark.parametrize("statement", [
+    "Confirm `wp_get_environment_type()` first.",
+    "Check with `ddev wp eval 'echo wp_get_environment_type();'`.",
+    "Run `echo 'Ready'; ddev wp eval 'echo wp_get_environment_type();'`.",
+    "Run `wp --skip-plugins eval 'echo wp_get_environment_type();'`.",
+    "Print `echo 'Ready'`, then inspect `wp_get_environment_type()`.",
+])
+def test_sync_occurrence_affirmative_inline_evidence(statement: str) -> None:
+    preamble = _CONFIRMED_PUSH.split("Confirm the destination")[0]
+    text = preamble + statement + "\nRun `ddev push pressable`.\n"
+    check = output_oracle.check_runtime_sync_confirmation(text, _runtime_manifest("ddev-pressable"))
+    assert check.passed, check.detail
