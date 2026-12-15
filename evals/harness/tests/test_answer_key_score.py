@@ -6,6 +6,7 @@ judge agreement. The I/O transports (check_item_via_cli/codex) and orchestrate()
 are exercised only during a real run, after this passes.
 """
 import json
+import pytest
 import math
 import sys
 from pathlib import Path
@@ -272,7 +273,7 @@ def test_generate_missing_routes_baseline_to_codex(tmp_path, monkeypatch):
 
     def fake_run_codex(prompt, *, timeout_sec, max_retries, model, effort):
         calls.append((prompt, timeout_sec, max_retries, model, effort))
-        return "codex generated baseline", "", 0, 0.1
+        return 0, "codex generated baseline", "", 0.1
 
     monkeypatch.setattr(invoke, "_run_codex", fake_run_codex)
     monkeypatch.setattr(isolation, "run_isolated_generation", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Claude path should not run for baselines")))
@@ -510,3 +511,259 @@ def test_orchestrate_balanced_falls_back_to_primary_on_a_single_judge():
     assert out["judge_mode"] == "primary"
     assert out["judge_family_balanced"] is False
     assert "judge_self_preference" not in out
+
+
+@pytest.mark.parametrize("change", ["unchanged", "model", "effort", "output", "blank", "failed"])
+def test_resume_identity_answer_generation(tmp_path, monkeypatch, change):
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append(prompt)
+        return int(change == "failed"), " " if change == "blank" else "answer", "", 0
+
+    monkeypatch.setattr(invoke, "_run_codex", generate)
+    args = (["security-boundary-risk"], ["baseline-zero-shot"], 1, tmp_path, "claude",
+            tmp_path, 123, lambda *_: None)
+    if change in ("failed", "blank"):
+        with pytest.raises(RuntimeError):
+            ak.generate_missing(*args)
+        assert not list(tmp_path.glob("*.txt"))
+        return
+    ak.generate_missing(*args)
+    if change == "output":
+        next(tmp_path.glob("*.txt")).write_text("edited")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    if change == "unchanged":
+        ak.generate_missing(*args)
+    else:
+        options = {} if change == "output" else {f"baseline_{change}": "other"}
+        with pytest.raises(ValueError):
+            ak.generate_missing(*args, **options)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+    assert len(calls) == 1
+
+
+@pytest.fixture
+def answer_cli(tmp_path, monkeypatch):
+    suite = tmp_path / "suite"
+    for name, text in [
+        ("fixtures/example.md", "fixture"),
+        ("baselines/baseline-zero-shot.md", "prompt"),
+        ("rubrics/example.rubric.yaml", "domain_signals: {must_detect: [issue]}"),
+    ]:
+        path = suite / name
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append("generation")
+        return 0, "answer", "", 0.1
+
+    def judge(model, prompt, **kwargs):
+        calls.append(model)
+        return '{"present": false, "span": ""}'
+
+    monkeypatch.setattr(rpp, "SUITE_DIR", suite)
+    monkeypatch.setattr(ak, "SUITE_DIR", suite)
+    monkeypatch.setattr(ak, "RESULTS_DIR", tmp_path)
+    monkeypatch.setattr(invoke, "_run_codex", generate)
+    monkeypatch.setattr(ak, "check_item_via_codex", judge)
+    monkeypatch.setattr(ak, "check_item_via_cli", judge)
+
+    def run(name, *options):
+        monkeypatch.setattr(sys, "argv", ["answer", "--run-id", name, "--fast", "--fixtures",
+                                          "example", "--conditions", "baseline-zero-shot", *options])
+        ak.main()
+
+    return run, calls, suite
+
+
+@pytest.mark.parametrize("change", ["judge", "rubric", "score", "gen_from", "rescore", "resume", "nonempty"])
+def test_resume_identity_answer_cli(tmp_path, answer_cli, change):
+    run, calls, suite = answer_cli
+    run("source", "--generate")
+    assert calls == ["generation", "gpt-5.5"]
+    calls.clear()
+    source = tmp_path / "source"
+    options = ["source", "--resume"]
+    if change == "judge":
+        options.extend(["--judge", "claude-other"])
+    if change in ("rubric", "rescore"):
+        with (suite / "rubrics/example.rubric.yaml").open("a") as f:
+            f.write("\n# changed")
+    if change == "score":
+        next((source / "checkpoint/check").glob("*.txt")).write_text("edited")
+    if change == "gen_from":
+        next((source / "checkpoint/gen").glob("*.txt")).write_text("edited")
+    if change in ("gen_from", "rescore"):
+        options = ["new", "--gen-from", "source"]
+    if change == "nonempty":
+        options = ["source", "--generate"]
+    before = {p: p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    if change in ("resume", "rescore"):
+        run(*options)
+    else:
+        with pytest.raises(ValueError):
+            run(*options)
+    assert calls == (["gpt-5.5"] if change == "rescore" else [])
+    assert {p: p.read_bytes() for p in source.rglob("*") if p.is_file()} == before
+
+
+def test_resume_identity_answer_archival(tmp_path, answer_cli):
+    run, calls, suite = answer_cli
+    source = tmp_path / "archive/checkpoint/gen"
+    source.mkdir(parents=True)
+    output = source / "r1__example__baseline-zero-shot.txt"
+    output.write_text("old output")
+    with pytest.raises(ValueError):
+        run("invalid", "--gen-from", "archive")
+    assert not calls
+    run("new", "--archive-from", "archive")
+    assert calls == ["gpt-5.5"]
+    assert json.loads((tmp_path / "new/answerkey-summary.json").read_bytes())["verification"] == "unverified-archive"
+    assert list(source.iterdir()) == [output] and output.read_text() == "old output"
+
+
+@pytest.mark.parametrize("condition", ["skill", "baseline-zero-shot"])
+def test_resume_identity_critic_generation(tmp_path, monkeypatch, condition):
+    calls = []
+
+    def generate(*args, **kwargs):
+        calls.append(kwargs["model"])
+        return 0, "critic response", "", 0.1
+
+    monkeypatch.setattr(invoke, "_run_model", generate)
+    monkeypatch.setattr(invoke, "RESULTS_ROOT", tmp_path)
+    args = ("wordpress-security-critic", ["sec-custom-cap-wrapper-clean-v1"], [condition],
+            1, tmp_path / "gen", "run", 1, lambda *_: None)
+    (tmp_path / "gen").mkdir()
+    ak.generate_missing_critic(*args)
+    ak.generate_missing_critic(*args)
+    assert len(calls) == 1
+    dest = next((tmp_path / "gen").glob("*.txt"))
+    dest.write_text("edited")
+    with pytest.raises(ValueError):
+        ak.generate_missing_critic(*args)
+    assert len(calls) == 1 and dest.read_text() == "edited"
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_resume_identity_codex_subprocess_contract(tmp_path, monkeypatch, rc):
+    """Follow the shared pairwise adapter through invoke's real return tuple."""
+    calls = []
+
+    def fake_process(cmd, **kwargs):
+        assert cmd[:2] == ["codex", "exec"]
+        calls.append(kwargs["input"])
+        Path(cmd[cmd.index("--output-last-message") + 1]).write_text("actual answer")
+        return invoke.subprocess.CompletedProcess(cmd, rc, "progress", "diagnostics")
+
+    monkeypatch.setattr(invoke.subprocess, "run", fake_process)
+    monkeypatch.setattr(invoke.time, "sleep", lambda *_: None)
+    args = (["security-boundary-risk"], ["baseline-zero-shot"], 1, tmp_path, "claude",
+            tmp_path, 1, lambda *_: None)
+    if rc:
+        with pytest.raises(RuntimeError):
+            ak.generate_missing(*args)
+        assert len(calls) == 2
+        assert not list(tmp_path.iterdir())
+        return
+    result = ak.generate_missing(*args)
+    assert list(result.values()) == ["actual answer"]
+    assert ak.generate_missing(*args) == result
+    assert len(calls) == 1
+    receipt = json.loads(next(tmp_path.glob("*.receipt.json")).read_bytes())
+    assert receipt["request_sha256"] == ak.upstream.digest(calls[0].encode())
+
+
+def test_resume_identity_critic_dispatch_uses_snapshot(tmp_path, monkeypatch):
+    suite = tmp_path / "critic"
+    config = suite / "eval.yaml"
+    fixture = suite / "fixtures/example.md"
+    agent = tmp_path / "agents/critic.md"
+    for path in (fixture, agent):
+        path.parent.mkdir(parents=True)
+    config.write_text("invocation: {model: original, effort: low}")
+    fixture.write_text("original fixture")
+    agent.write_text("original agent")
+    calls = []
+
+    def progress(*args):
+        config.write_text("invocation: {model: replacement, effort: high}")
+        fixture.write_text("replacement fixture")
+        agent.write_text("replacement agent")
+
+    def generate(prompt, agent, timeout, retries, **kwargs):
+        calls.append((prompt, agent, kwargs))
+        return 0, "response", "", 0
+
+    monkeypatch.setattr(invoke, "AGENT_ROOTS", (agent.parent,))
+    monkeypatch.setattr(invoke, "SUITES_ROOT", tmp_path)
+    monkeypatch.setattr(invoke, "_run_model", generate)
+    args = ("critic", ["example"], ["skill"], 1, tmp_path / "gen", "run", 5, progress)
+    ak.generate_missing_critic(*args)
+    assert calls == [("original agent\n\n---\n\noriginal fixture", None,
+                      {"provider": "claude", "model": "original", "effort": "low"})]
+    with pytest.raises(ValueError):
+        ak.generate_missing_critic(*args)
+    assert len(calls) == 1
+
+
+def test_resume_identity_fatal_judge_error(answer_cli, monkeypatch, tmp_path):
+    run, calls, _ = answer_cli
+    monkeypatch.setattr(ak, "check_item_via_codex", lambda *a, **k: "API Error: failed")
+    with pytest.raises(RuntimeError, match="Judge CLI"):
+        run("a", "--generate")
+    assert calls == ["generation"]
+    assert not list((tmp_path / "a/checkpoint/check").glob("*"))
+
+
+def test_resume_identity_duplicate_condition(answer_cli):
+    run, calls, _ = answer_cli
+    with pytest.raises(ValueError, match="Duplicate"):
+        run("a", "--generate", "--conditions", "baseline-zero-shot", "baseline-zero-shot")
+    assert not calls
+
+
+def test_resume_identity_rubric_snapshot(answer_cli, monkeypatch):
+    run, calls, suite = answer_cli
+    rubric = suite / "rubrics/example.rubric.yaml"
+    original = rubric.read_bytes()
+
+    def generate(*args, **kwargs):
+        rubric.write_bytes(original + b"\n# changed during generation")
+        return 0, "answer", "", 0
+
+    monkeypatch.setattr(invoke, "_run_codex", generate)
+    run("a", "--generate")
+    with pytest.raises(ValueError):
+        run("a", "--resume")
+    rubric.write_bytes(original)
+    run("a", "--resume")
+    assert calls == ["gpt-5.5"]
+
+
+def test_resume_identity_bootstrap_settings(answer_cli, monkeypatch):
+    run, calls, _ = answer_cli
+    values = []
+    original = ak.cluster_bootstrap_delta
+
+    def bootstrap(*args, **kwargs):
+        values.append(kwargs.get("n_boot"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ak, "cluster_bootstrap_delta", bootstrap)
+    run("a", "--generate", "--n-boot", "4")
+    assert values == [4]
+    with pytest.raises(ValueError):
+        run("a", "--resume", "--n-boot", "5")
+    assert calls == ["generation", "gpt-5.5"]
+
+
+@pytest.mark.parametrize("option", ["--judge", "--judge-2"])
+def test_resume_identity_answer_blank_judge(answer_cli, option):
+    run, calls, _ = answer_cli
+    with pytest.raises(ValueError):
+        run("a", "--generate", option, " ")
+    assert not calls

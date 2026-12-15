@@ -58,13 +58,65 @@ for fixture in u.UPSTREAM_SKILLS:
 CHECK
 ```
 
-Expect four skill names. Stop on a missing file or hash mismatch. Both
-runners verify the bytes at injection. Absolute resume checks the recorded
-commit and prompt and output hashes. Pairwise reuse requires a matching
-`.upstream.json` file beside each upstream response. Keep old runs as
-historical evidence and never add receipts to them by hand. These checks do
-not authenticate a model or validate every judge, fixture or rubric input.
-The following commands call model providers and require a separate run budget.
+Expect four skill names. Stop on a missing file or hash mismatch. The runners
+verify the staged bytes at injection and when reusing upstream answers.
+
+## Starting, resuming and rescoring
+
+**Budget model calls before running these commands.** Fresh runs can call
+both generation and judge providers. To inspect scores offline, read the
+saved summary and receipts directly. Running a scoring command can call a judge.
+
+Use a fresh run ID for a new experiment. A nonempty destination requires
+`--resume` and matching `run-inputs.json`. To resume an interrupted experiment,
+repeat the same command with `--resume`. Keep the original run ID, suite,
+fixture and condition selections, run count, models, efforts, scoring settings
+and any source option. Absolute and pairwise runs can generate and judge
+missing work. Answer-key runs generate missing work only with `--generate`.
+A failed or partial checkpoint requires a fresh ID. Preserve the old files.
+
+To change a rubric or judge, choose a **new** ID and specify `--gen-from`.
+Supply the original generation settings and the same reviewed prompt files.
+This checks all requested generations and permits new judge calls only.
+Absolute scoring takes an absolute source. Pairwise and candidate answer-key
+runs share the checkpoint format. Critic answer-key runs use a source under
+the same critic suite. For example, given a complete three-run pairwise source
+with the default generation settings, these commands each start a new scoring
+run. Replace the sample IDs before use.
+
+```bash
+python3 evals/harness/run_pairwise_pilot.py --upstream-project "$PROJECT" \
+  --run-id pairwise-new-rubric --gen-from pairwise-source --runs 3
+python3 evals/harness/answer_key_score.py --upstream-project "$PROJECT" \
+  --run-id answerkey-new-rubric --gen-from pairwise-source --runs 3
+```
+
+For historical diagnostics only, `answer_key_score.py --archive-from OLD_ID
+--run-id NEW_ID` reads existing checkpoint text without validating its origin.
+It may judge the available subset and labels the new summary
+`unverified-archive`. It cannot resume or generate. Never add receipts to
+archived files, use archival results for candidate decisions or point a
+destination into a source directory. The answer-key runner has no implicit
+historical source.
+
+### What a receipt verifies
+
+Generation records bind suite, fixture ID and bytes, condition, run index,
+prompt file bytes, rendered request, provider, model, effort and the reviewed
+upstream revision and skill where applicable. Reuse requires successful,
+nonblank output with the matching SHA-256. Absolute runs use metadata files.
+Pairwise and answer-key checkpoints use `.receipt.json` beside the text,
+or `.upstream.json` for reviewed upstream responses. The critic path now
+dispatches the snapshotted request directly through the shared model adapter
+and records its results in the checkpoint directory.
+
+Judgment receipts bind the response bytes, rubric bytes, judge request,
+actual model, pass label where applicable, scoring settings and saved result.
+Pairwise and answer-key receipts cover all responses and rubrics in the
+scoring batch. Absolute scoring records its own receipt beside each score.
+Paths, timings, CLI versions, scratch directories and diagnostics describe
+the run. They do not authenticate providers. A receipt detects stale inputs
+or accidental edits. Someone able to rewrite both files can forge one.
 
 ## Absolute Pilot Runner
 
@@ -79,8 +131,7 @@ multi-judge or human agreement gate is added.
 ```bash
 python3 evals/harness/run_wordpress_candidate_pilot.py --upstream-project "$PROJECT" --upstream-repo "$ROOT/source" \
   --run-id wordpress-candidate-pilot-YYYYMMDD-HHMMSS \
-  --runs 3 \
-  --resume
+  --runs 3
 ```
 
 ## Baseline Output Generation

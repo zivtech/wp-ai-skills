@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pytest
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -111,3 +112,148 @@ def test_zivtech_generation_stays_on_claude_agent_lane(tmp_path, monkeypatch):
     assert metadata["agent"] == "wordpress-security-critic"
     assert metadata["agent_injection"] == "content"
     assert metadata["isolation_posture"]["agent_injection"] == "content"
+
+
+@pytest.fixture
+def staged_absolute(tmp_path, monkeypatch):
+    import score_with_claude_cli as judge
+
+    suite = tmp_path / "suite"
+    task = pilot.PilotTask(1, "example", "baseline-zero-shot", ["baseline-zero-shot"])
+    for name, text in [
+        ("fixtures/example.md", "fixture"),
+        ("baselines/baseline-zero-shot.md", "prompt"),
+        ("rubrics/example.rubric.yaml", "criteria: [{id: sample, description: sample}]"),
+    ]:
+        path = suite / name
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append("generation")
+        return "answer", "", 0, 1, ["stub"]
+
+    def score(prompt, **kwargs):
+        calls.append("judge")
+        return '{"scores": []}'
+
+    monkeypatch.setattr(pilot, "SUITE_DIR", suite)
+    monkeypatch.setattr(pilot, "RESULTS_DIR", tmp_path)
+    monkeypatch.setattr(pilot, "run_codex_baseline", generate)
+    monkeypatch.setattr(judge, "call_claude", score)
+    return task, _args(tmp_path), calls, suite
+
+
+@pytest.mark.parametrize("change", [
+    "unchanged", "fixture", "prompt", "baseline_model", "baseline_effort", "output",
+    "blank", "metadata", "partial", "provider", "generation_exit_code", "rubric",
+    "judge_model", "judge_prompt", "score", "no_resume",
+])
+def test_resume_identity_absolute(tmp_path, staged_absolute, change, monkeypatch):
+    import score_with_claude_cli as judge
+
+    task, args, calls, suite = staged_absolute
+    run = tmp_path / args.run_id
+    initial = pilot.run_task(task, run, args, "stub")
+    args.resume = change != "no_resume"
+    output, score, metadata, _ = pilot.output_paths(run, task)
+    if change in ("fixture", "prompt", "rubric"):
+        file = next((suite / {"fixture": "fixtures", "prompt": "baselines", "rubric": "rubrics"}[change]).iterdir())
+        file.write_bytes(file.read_bytes() + b"\r\n")
+    elif change in ("baseline_model", "baseline_effort", "judge_model"):
+        setattr(args, change, "other")
+    elif change in ("output", "blank"):
+        output.write_text(" " if change == "blank" else "edited")
+    elif change in ("metadata", "partial"):
+        (metadata if change == "metadata" else output).unlink()
+    elif change in ("provider", "generation_exit_code"):
+        pilot.write_json(metadata, {**json.loads(metadata.read_text()), change: 1})
+    elif change == "judge_prompt":
+        monkeypatch.setattr(judge, "JUDGE_PROMPT", judge.JUDGE_PROMPT + "\n")
+    elif change == "score":
+        pilot.write_json(score, {**initial, "composite_score": 1})
+    before = {p: p.read_bytes() for p in run.rglob("*") if p.is_file()}
+    if change == "unchanged":
+        assert pilot.run_task(task, run, args, "stub") == initial
+    else:
+        with pytest.raises(ValueError):
+            pilot.run_task(task, run, args, "stub")
+    assert calls == ["generation", "judge"]
+    assert {p: p.read_bytes() for p in run.rglob("*") if p.is_file()} == before
+
+
+def test_resume_identity_rescore(staged_absolute, tmp_path):
+    task, args, calls, suite = staged_absolute
+    source = tmp_path / args.run_id
+    pilot.run_task(task, source, args, "stub")
+    before = {p: p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    args.gen_from = args.run_id
+    args.run_id = "rescore"
+    args.judge_model = "claude-other"
+    with (suite / "rubrics/example.rubric.yaml").open("a") as f:
+        f.write("\n# changed")
+    assert pilot.run_task(task, tmp_path / "rescore", args, "stub")["model_used"] == "claude-other"
+    assert calls == ["generation", "judge", "judge"]
+    assert {p: p.read_bytes() for p in source.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("text, code", [("API Error: failed", 0), ("partial response", 1)])
+def test_resume_identity_absolute_failure(tmp_path, staged_absolute, monkeypatch, text, code):
+    task, args, calls, _ = staged_absolute
+    args.resume = True
+    run = tmp_path / args.run_id
+    monkeypatch.setattr(pilot, "run_codex_baseline", lambda *a, **k: (text, "", code, 0, ["stub"]))
+    with pytest.raises(RuntimeError, match="Generation failed"):
+        pilot.run_task(task, run, args, "stub")
+    with pytest.raises(ValueError):
+        pilot.run_task(task, run, args, "stub")
+    assert not calls
+
+
+@pytest.mark.parametrize("change", ["condition_order", "source_path", "judge", "rubric"])
+def test_resume_identity_pending_score(tmp_path, staged_absolute, change):
+    task, args, calls, suite = staged_absolute
+    run = tmp_path / args.run_id
+    output, _, metadata = pilot.run_generation(task, run, args, "stub")
+    args.resume = True
+    dest = run
+    if change in ("condition_order", "source_path"):
+        data = json.loads(metadata.read_bytes())
+        del data["condition_order" if change == "condition_order" else "output_path"]
+        pilot.write_json(metadata, data)
+        if change == "source_path":
+            args.gen_from = args.run_id
+            args.run_id = "new"
+            dest = tmp_path / "new"
+    elif change == "judge":
+        args.judge_model = "other"
+    else:
+        with (suite / "rubrics/example.rubric.yaml").open("a") as f:
+            f.write("\n# new rubric")
+    before = output.read_bytes(), metadata.read_bytes()
+    with pytest.raises(ValueError):
+        pilot.run_task(task, dest, args, "stub")
+    assert calls == ["generation"]
+    assert (output.read_bytes(), metadata.read_bytes()) == before
+
+
+def test_resume_identity_absolute_blank_judge(tmp_path, staged_absolute):
+    task, args, calls, _ = staged_absolute
+    args.judge_model = " "
+    with pytest.raises(ValueError):
+        pilot.run_task(task, tmp_path / args.run_id, args, "stub")
+    assert not calls
+
+
+def test_resume_identity_absolute_missing_rubric(staged_absolute, monkeypatch):
+    task, _, calls, suite = staged_absolute
+    (suite / "rubrics/example.rubric.yaml").unlink()
+    monkeypatch.setattr(sys, "argv", ["pilot", "--run-id", "example", "--runs", "1"])
+    monkeypatch.setattr(pilot, "PILOT_FIXTURES", (task.fixture_id,))
+    monkeypatch.setattr(pilot, "CONDITIONS", (task.condition,))
+    monkeypatch.setattr(pilot.upstream, "reviewed_prompt", lambda *_: None)
+    monkeypatch.setattr(pilot, "claude_version", lambda: "stub")
+    with pytest.raises(FileNotFoundError):
+        pilot.main()
+    assert not calls

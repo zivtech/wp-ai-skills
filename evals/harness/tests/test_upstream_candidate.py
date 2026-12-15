@@ -118,6 +118,7 @@ def test_pairwise_fresh_then_copied_checkpoint(tmp_path, staged, monkeypatch):
     monkeypatch.setattr(pairwise, "orchestrate", orchestrate)
     monkeypatch.setattr(pairwise, "RESULTS_DIR", tmp_path)
     monkeypatch.setattr(pairwise, "PILOT_FIXTURES", (fixture,))
+    monkeypatch.setattr(pairwise, "CONDITIONS", ("raw_upstream_candidate",))
     for argv in (["--run-id", "a"], ["--run-id", "a", "--resume"], ["--run-id", "b", "--gen-from", "a"]):
         monkeypatch.setattr(sys, "argv", ["pilot", "--upstream-project", str(tmp_path), "--runs", "1", *argv])
         assert pairwise.main() == 0
@@ -141,3 +142,24 @@ def test_blank_upstream_response_cannot_resume(tmp_path, staged, monkeypatch):
     with pytest.raises(ValueError, match="upstream"):
         pilot.run_generation(task, tmp_path, args, "stub")
     assert len(calls) == 1
+
+
+def test_resume_identity_upstream_model_change(tmp_path, staged, monkeypatch):
+    fixture, _ = staged
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append(prompt)
+        return "response", "", 0, {}
+
+    monkeypatch.setattr(pilot, "run_isolated_generation", generate)
+    task = pilot.PilotTask(1, fixture, "raw_upstream_candidate", [])
+    args = pilot.build_parser().parse_args(["--run-id", "test", "--resume"])
+    args.upstream_project = tmp_path
+    output, _, metadata = pilot.run_generation(task, tmp_path, args, "stub")
+    before = output.read_bytes(), metadata.read_bytes()
+    args.generation_model = "different"
+    with pytest.raises(ValueError, match="upstream"):
+        pilot.run_generation(task, tmp_path, args, "stub")
+    assert len(calls) == 1
+    assert (output.read_bytes(), metadata.read_bytes()) == before

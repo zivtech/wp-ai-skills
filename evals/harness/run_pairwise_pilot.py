@@ -74,7 +74,7 @@ def _noop_progress(phase, i, n, label):  # pragma: no cover
 def orchestrate(*, fixtures, conditions, contrasts, known_strong, known_weak, runs,
                 judges, generate_fn, judge_fn, fixture_text_fn,
                 criteria_fn=None, classify_fn=classify_output, seed="pilot",
-                progress_fn=None):
+                progress_fn=None, prepare_judges=None):
     """Run the pipeline. `generate_fn(fixture, condition, run)->text`,
     `judge_fn(judge_model, prompt)->raw`. Optional `progress_fn(phase, i, n, label)`
     is called per generation and per judge call. Returns the internal-only summary."""
@@ -135,6 +135,8 @@ def orchestrate(*, fixtures, conditions, contrasts, known_strong, known_weak, ru
             for p in pairings:
                 plan.append((p, build_judge_prompt(ftext, p.text_a, p.text_b, crit)))
 
+    if prepare_judges:
+        prepare_judges((prompt for _, prompt in plan), outputs)
     prefs = {j: [] for j in judges}
     total_judge = len(plan) * len(judges)
     ji = 0
@@ -239,71 +241,64 @@ def build_condition_prompt(condition, fixture_id, ftext, upstream_project):  # p
     raise ValueError(condition)
 
 
-def _hash(*parts):  # pragma: no cover
-    import hashlib
-    h = hashlib.sha256()
-    for p in parts:
-        h.update(p.encode("utf-8"))
-    return h.hexdigest()[:24]
+def generation_plan(fixture, condition, run, project, model, baseline_model, baseline_effort):
+    """Shared with answer-key so transfers require the same effective generation inputs."""
+    source = (SUITE_DIR / "fixtures" / f"{fixture}.md").read_bytes()
+    baseline = condition.startswith("baseline-")
+    if baseline:
+        path = SUITE_DIR / "baselines" / f"{condition}.md"
+    elif condition == "raw_upstream_candidate":
+        path, _, _ = upstream.reviewed_prompt(project, fixture)
+    else:
+        path = wordpress_agent_dir() / f"{ZIVTECH_AGENTS[fixture]}.md"
+    prompt_bytes = path.read_bytes()
+    prompt, agent = build_condition_prompt(condition, fixture, fixture_text(fixture), project)
+    inputs = upstream.generation_inputs(
+        SUITE, fixture, condition, run, fixture_bytes=source, prompt_bytes=prompt_bytes,
+        prompt=prompt, agent=agent, provider="codex" if baseline else "claude",
+        model=baseline_model if baseline else model, effort=baseline_effort if baseline else None,
+    )
+    return inputs, prompt, agent
 
 
-def load_source_generation_models(run_id):  # pragma: no cover
-    """Return recorded generation model provenance from a source run if present."""
-    for name in ("pairwise-summary.json", "summary.json", "pilot-summary.json"):
-        path = RESULTS_DIR / run_id / name
-        if not path.exists():
-            continue
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            continue
-        models = payload.get("generation_models")
-        if models:
-            return models
-    return None
+def generate(inputs, prompt, agent, timeout_sec):
+    import invoke
+    from isolation import run_isolated_generation
+
+    if inputs["provider"] == "codex":
+        return run_codex_baseline_generation(
+            prompt, model=inputs["model"], effort=inputs["effort"], timeout_sec=timeout_sec)
+    with tempfile.TemporaryDirectory(prefix="wp-iso-") as base:
+        out, _, rc, _ = run_isolated_generation(
+            prompt, model=inputs["model"], base=Path(base),
+            agent_prompt_text=agent, timeout_sec=timeout_sec)
+    if not invoke.generation_ok(rc, out):
+        raise RuntimeError(f"Generation failed for {inputs['fixture_id']}")
+    return out
 
 
-def build_generation_models_summary(args, provenance_counts):
-    """Describe generation provenance without relabeling reused generations."""
-    generated = {
-        "baseline_provider": "codex",
-        "baseline_model_policy": "newest-chatgpt-level-at-run-time",
-        "baseline_model": args.baseline_model,
-        "baseline_effort": args.baseline_effort,
-        "candidate_provider": "claude",
-        "candidate_model": args.generation_model,
-    }
-    if not args.gen_from:
-        return {
-            "generation_source": "generated-or-current-run-cache",
-            "generated_or_cached_in_run_models": generated,
-            "provenance_counts": provenance_counts,
-        }
+def build_generation_models_summary(args, provenance_counts, verified_models):
+    """Only report the lanes actually observed and verified during this run."""
     return {
-        "generation_source": "reused-checkpoint-with-current-run-fill",
+        "generation_source": "verified-checkpoint" if args.gen_from else "generated-or-current-run-cache",
         "reused_from": args.gen_from,
-        "source_generation_models": load_source_generation_models(args.gen_from),
-        "missing_generation_fill_models": generated,
+        "by_condition": verified_models,
         "provenance_counts": provenance_counts,
-        "warning": (
-            "Do not infer Codex/ChatGPT baseline provenance for reused generations "
-            "unless source_generation_models records it."
-        ),
     }
 
 
 def run_codex_baseline_generation(prompt, *, model, effort, timeout_sec):  # pragma: no cover
     """Run a prompt-only ChatGPT-level baseline through the shared Codex lane."""
     import invoke
-    out, err, rc, _dt = invoke._run_codex(
+    rc, out, _, _dt = invoke._run_codex(
         prompt,
         timeout_sec=timeout_sec,
         max_retries=2,
         model=model,
         effort=effort,
     )
-    if rc != 0 and not out.strip():
-        return err
+    if not invoke.generation_ok(rc, out):
+        raise RuntimeError("Codex baseline generation failed")
     return out
 
 
@@ -335,21 +330,25 @@ def main():  # pragma: no cover
                         "while writing a fresh run. Use for a judging-only re-run (e.g. "
                         "the sharpened-rubric certification attempt) without regenerating.")
     args = p.parse_args()
-
-    from isolation import run_isolated_generation
+    upstream.validate_judges(args.judge_1, args.judge_2)
 
     runs = 1 if args.fast else args.runs
     contrasts = [(KNOWN_WEAK, KNOWN_STRONG)] if args.fast else ALL_CONTRASTS
 
     out_dir = RESULTS_DIR / args.run_id
     ckpt = out_dir / "checkpoint"
-    (ckpt / "gen").mkdir(parents=True, exist_ok=True)
-    (ckpt / "judge").mkdir(parents=True, exist_ok=True)
     gen_from = (RESULTS_DIR / args.gen_from / "checkpoint" / "gen") if args.gen_from else None
+    upstream.prepare_run(out_dir, args.resume, runner="pairwise", run_id=args.run_id,
+                         runs=runs, fast=args.fast, fixtures=PILOT_FIXTURES, conditions=CONDITIONS,
+                         gen_from=args.gen_from,
+                         source_dir=RESULTS_DIR / args.gen_from if args.gen_from is not None else None)
+    complete = (out_dir / "pairwise-summary.json").exists()
+    (ckpt / "gen").mkdir(parents=True, exist_ok=True)
 
     def progress(phase, i, n, label):
         print(f"[{phase} {i}/{n}] {label}", flush=True)
 
+    verified_models = {}
     provenance_counts = {
         "current_run_cache": 0,
         "reused_from_source": 0,
@@ -357,47 +356,32 @@ def main():  # pragma: no cover
         "generated_claude_candidate": 0,
     }
 
-    def generate_fn(fixture_id, condition, run_index):
-        key = f"r{run_index}__{fixture_id}__{condition}.txt"
-        cache = ckpt / "gen" / key
-        raw = condition == "raw_upstream_candidate"
-        if cache.exists():
-            provenance_counts["current_run_cache"] += 1
-            print(f"    (cached) {key}", flush=True)
-            return upstream.read_checkpoint(cache, fixture_id) if raw else cache.read_text(encoding="utf-8")
-        if gen_from is not None and (gen_from / key).exists():
-            if raw:
-                text = upstream.read_checkpoint(gen_from / key, fixture_id)
-                upstream.write_checkpoint(cache, fixture_id, text)
-            else:
-                text = (gen_from / key).read_text(encoding="utf-8")
-                cache.write_text(text, encoding="utf-8")
-            provenance_counts["reused_from_source"] += 1
-            print(f"    (reused from {args.gen_from}) {key}", flush=True)
-            return text
-        ftext = fixture_text(fixture_id)
-        prompt, agent = build_condition_prompt(condition, fixture_id, ftext, args.upstream_project)
-        if condition.startswith("baseline-"):
-            out = run_codex_baseline_generation(
-                prompt,
-                model=args.baseline_model,
-                effort=args.baseline_effort,
-                timeout_sec=args.timeout_sec,
-            )
-            provenance_counts["generated_codex_baseline"] += 1
-            cache.write_text(out, encoding="utf-8")
-            return out
-        with tempfile.TemporaryDirectory(prefix="wp-iso-") as base:
-            out, _err, _rc, _posture = run_isolated_generation(
-                prompt, model=args.generation_model, base=Path(base),
-                agent_prompt_text=agent, timeout_sec=args.timeout_sec)
-        provenance_counts["generated_claude_candidate"] += 1
-        if raw:
-            if _rc != 0 or not out.strip():
-                raise RuntimeError(f"Upstream generation failed for {fixture_id}")
-            upstream.write_checkpoint(cache, fixture_id, out)
+    plans = {}
+    # Finish checking the entire matrix before copying any files or issuing calls.
+    units = ((f, c, r) for r in range(1, runs + 1) for f in PILOT_FIXTURES for c in CONDITIONS)
+    for fixture, condition, run in units:
+        inputs, prompt, agent = generation_plan(
+            fixture, condition, run, args.upstream_project,
+            args.generation_model, args.baseline_model, args.baseline_effort)
+        path = ckpt / "gen" / f"r{run}__{fixture}__{condition}.txt"
+        if complete or (ckpt / "judge").exists() or upstream.has_checkpoint(path, inputs):
+            cached = upstream.verified(path, inputs)
+            origin = "current_run_cache"
+        elif gen_from:
+            cached = upstream.verified(gen_from / path.name, inputs)
+            origin = "reused_from_source"
         else:
-            cache.write_text(out, encoding="utf-8")
+            cached = None
+            origin = "generated_codex_baseline" if inputs["provider"] == "codex" else "generated_claude_candidate"
+        plans[fixture, condition, run] = path, inputs, prompt, agent, cached, origin
+
+    def generate_fn(fixture_id, condition, run_index):
+        path, inputs, prompt, agent, cached, origin = plans[fixture_id, condition, run_index]
+        out = cached if cached is not None else generate(inputs, prompt, agent, args.timeout_sec)
+        if origin != "current_run_cache":
+            upstream.record(path, inputs, out)
+        provenance_counts[origin] += 1
+        verified_models[condition] = {k: inputs[k] for k in ("provider", "model", "effort")}
         return out
 
     judges = [args.judge_1] if args.judge_1 == args.judge_2 else [args.judge_1, args.judge_2]
@@ -405,34 +389,30 @@ def main():  # pragma: no cover
     if repeated_pass:  # repeated-pass mode: same model twice, labelled distinctly
         judges = [f"{args.judge_1}#pass1", f"{args.judge_1}#pass2"]
 
-    def judge_fn(judge_model, prompt):
-        real_model = args.judge_1 if repeated_pass else judge_model
-        cache = ckpt / "judge" / f"{_hash(judge_model, prompt)}.txt"
-        if cache.exists():
-            return cache.read_text(encoding="utf-8")
-        # Claude judges go through `claude -p`; any non-claude model id (e.g. a
-        # gpt-* codex judge) routes to the codex CLI — the pre-reg branch-(b)
-        # cross-family judge for breaking the both-Claude correlation limitation.
-        judge_call = judge_pair_via_cli if real_model.startswith("claude") else judge_pair_via_codex
-        raw = judge_call(real_model, prompt, timeout_sec=args.timeout_sec)
-        cache.write_text(raw, encoding="utf-8")  # checkpoint
-        return raw
+    def call(model, prompt):
+        judge_call = judge_pair_via_cli if model.startswith("claude") else judge_pair_via_codex
+        return judge_call(model, prompt, timeout_sec=args.timeout_sec)
 
-    if not args.resume:
-        # fresh run-id dirs are already empty; nothing to clear
-        pass
+    fixture_texts = {f: fixture_text(f) for f in PILOT_FIXTURES}
+    criteria = {f: rubric_criteria_block(f) for f in PILOT_FIXTURES}
+    judge_fn = upstream.JudgeCache(
+        ckpt / "judge", dict(zip(judges, [args.judge_1, args.judge_2])), call,
+        complete=complete, method="v2-rubric-anchored", seed=args.run_id, contrasts=contrasts,
+        rubrics={f: upstream.digest((SUITE_DIR / "rubrics" / f"{f}.rubric.yaml").read_bytes())
+                 for f in PILOT_FIXTURES},
+    )
 
     summary = orchestrate(
         fixtures=PILOT_FIXTURES, conditions=CONDITIONS, contrasts=contrasts,
         known_strong=KNOWN_STRONG, known_weak=KNOWN_WEAK, runs=runs,
         judges=judges, generate_fn=generate_fn, judge_fn=judge_fn,
-        fixture_text_fn=fixture_text, criteria_fn=rubric_criteria_block,
-        seed=args.run_id, progress_fn=progress)
+        fixture_text_fn=fixture_texts.__getitem__, criteria_fn=criteria.__getitem__,
+        seed=args.run_id, progress_fn=progress, prepare_judges=judge_fn.prepare)
     summary["mode"] = "fast" if args.fast else "full"
     summary["judging"] = "v2-rubric-anchored"
     summary["run_id"] = args.run_id
     summary["upstream_commit"] = upstream.UPSTREAM_SHA
-    summary["generation_models"] = build_generation_models_summary(args, provenance_counts)
+    summary["generation_models"] = build_generation_models_summary(args, provenance_counts, verified_models)
     if args.gen_from:
         summary["generations_reused_from"] = args.gen_from
 

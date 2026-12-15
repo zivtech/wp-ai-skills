@@ -28,7 +28,6 @@ Local `claude -p` (Claude) + `codex exec` (non-Claude); no ANTHROPIC_API_KEY.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -38,6 +37,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
+
+import upstream_candidate as upstream
 
 HARNESS_DIR = Path(__file__).resolve().parent
 ROOT = HARNESS_DIR.parent.parent
@@ -407,6 +408,7 @@ def resolve_judge_panel(judge: str, judge_2: str | None, judge_mode: str) -> lis
     single-family panel, so when it is requested without an explicit `--judge-2` the
     default counterpart from the other family is appended rather than silently degrading
     to primary-judge scoring."""
+    upstream.validate_judges(judge, judge_2)
     panel = [judge] + ([judge_2] if judge_2 and judge_2 != judge else [])
     if judge_mode == "balanced" and not judges_span_families(panel):
         counterpart = DEFAULT_COUNTERPART_JUDGE[judge_family(judge)]
@@ -572,10 +574,6 @@ def fixture_text(fixture_id, suite_dir: Path = SUITE_DIR) -> str:  # pragma: no 
     return (suite_dir / "fixtures" / f"{fixture_id}.md").read_text("utf-8")
 
 
-def _hash(*parts) -> str:  # pragma: no cover
-    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
-
-
 def severity_recall(detect_confirms: dict[tuple, dict], answer_keys, conditions,
                     tranche_by_fixture=None, only_tranche=None) -> dict[str, Any]:
     """PURE. Per-condition detection recall bucketed by grounding severity
@@ -619,7 +617,7 @@ def false_positive_rate(scores: dict[tuple, dict], conditions, tranche_by_fixtur
 def orchestrate(*, fixtures, conditions, runs, answer_keys, fixture_texts, tiers,
                 gens, judges, check_fn, progress_fn=None,
                 strong=KNOWN_STRONG, weak=KNOWN_WEAK,
-                judge_mode="primary") -> dict[str, Any]:  # pragma: no cover
+                judge_mode="primary", prepare_judges=None, n_boot=2000) -> dict[str, Any]:  # pragma: no cover
     """Run atomic blind checks for every (fixture, condition, run, item) for every judge.
     `gens[(fixture,condition,run)]->text`. `check_fn(judge,prompt)->raw`.
     `strong`/`weak` name the discrimination poles (candidate eval: zivtech vs zero-shot;
@@ -639,6 +637,14 @@ def orchestrate(*, fixtures, conditions, runs, answer_keys, fixture_texts, tiers
 
     units = [(f, c, r) for f in fixtures for c in conditions for r in range(1, runs + 1)
              if (f, c, r) in gens]
+    if prepare_judges:
+        prompts = (
+            build_check_prompt(fixture_texts[f], gens[f, c, r], item, kind)
+            for f, c, r in units
+            for kind, axis in (("detect", "must_detect"), ("anti", "anti_patterns"))
+            for item in answer_keys[f][axis]
+        )
+        prepare_judges(prompts, gens)
     total = sum((len(answer_keys[f]["must_detect"]) + len(answer_keys[f]["anti_patterns"]))
                 * len(judges) for (f, c, r) in units)
     i = 0
@@ -682,7 +688,7 @@ def orchestrate(*, fixtures, conditions, runs, answer_keys, fixture_texts, tiers
         "discrimination": discrimination_check(scores, fixtures, strong=strong, weak=weak),
         "aggregate": aggregate(scores, conditions, tiers),
         "deltas_vs_strong": {
-            other: cluster_bootstrap_delta(scores, fixtures, strong, other)
+            other: cluster_bootstrap_delta(scores, fixtures, strong, other, n_boot=n_boot)
             for other in conditions if other != strong
         },
         "severity_recall_tranche_J": severity_tranche_J,
@@ -703,49 +709,42 @@ def orchestrate(*, fixtures, conditions, runs, answer_keys, fixture_texts, tiers
     return out
 
 
+def _generations(units, gen_dir, plan, generate, progress_fn, allow_generation):
+    """Validate every existing generation before making the first missing call."""
+    pending = []
+    outputs = {}
+    for i, unit in enumerate(units, 1):
+        f, c, r = unit
+        dest = gen_dir / f"r{r}__{f}__{c}.txt"
+        inputs, *request = plan(f, c, r)
+        if not allow_generation or upstream.has_checkpoint(dest, inputs):
+            outputs[unit] = upstream.verified(dest, inputs)
+            progress_fn("gen-cached", i, len(units), dest.name)
+        else:
+            pending.append((i, unit, dest, inputs, request))
+    for i, unit, dest, inputs, request in pending:
+        progress_fn("gen", i, len(units), dest.name)
+        outputs[unit] = generate(inputs, *request)
+        upstream.record(dest, inputs, outputs[unit])
+    return outputs
+
+
 def generate_missing(fixtures, conditions, runs, gen_dir, model, upstream_project,
                      timeout_sec, progress_fn, baseline_model="gpt-5.5",
-                     baseline_effort="medium"):  # pragma: no cover
-    """Generate any missing (fixture, condition, run) outputs into gen_dir using the SAME
-    isolated generation + condition-prompt assembly as the frozen pairwise harness
-    (imported, not modified). New fixtures are registered in run_pairwise_pilot's agent map
-    at runtime so the zivtech condition resolves; raw_upstream is skipped for fixtures with
-    no upstream-skill mapping. Baseline conditions use isolated local Codex
-    (`gpt-5.5` by default); skill/upstream conditions still use the isolated
-    Claude generation path because they inject Claude agent/skill prompts."""
-    import tempfile
+                     baseline_effort="medium", *, allow_generation=True):
     import run_pairwise_pilot as rpp
-    from isolation import run_isolated_generation
-    import invoke
+
     rpp.ZIVTECH_AGENTS.update(NEW_FIXTURE_AGENTS)
-    units = [(f, c, r) for f in fixtures for c in conditions for r in range(1, runs + 1)]
-    for i, (f, c, r) in enumerate(units, 1):
-        dest = gen_dir / f"r{r}__{f}__{c}.txt"
-        if dest.exists():
-            progress_fn("gen-cached", i, len(units), dest.name)
-            continue
-        ftext = fixture_text(f)
-        try:
-            prompt, agent = rpp.build_condition_prompt(c, f, ftext, upstream_project)
-        except (KeyError, FileNotFoundError):
-            progress_fn("gen-skip", i, len(units), f"{f}/{c} (no mapping/skill; skipped)")
-            continue
-        progress_fn("gen", i, len(units), f"{f}/{c}/r{r}")
-        if c.startswith("baseline-"):
-            out, err, rc, _dt = invoke._run_codex(
-                prompt,
-                timeout_sec=timeout_sec,
-                max_retries=2,
-                model=baseline_model,
-                effort=baseline_effort,
-            )
-            if rc != 0 and not out.strip():
-                out = err
-        else:
-            with tempfile.TemporaryDirectory(prefix="wp-akgen-") as base:
-                out, _err, _rc, _posture = run_isolated_generation(
-                    prompt, model=model, base=Path(base), agent_prompt_text=agent, timeout_sec=timeout_sec)
-        dest.write_text(out, encoding="utf-8")
+    units = [(f, c, r) for f in fixtures for c in conditions for r in range(1, runs + 1)
+             if c != "raw_upstream_candidate" or f in upstream.UPSTREAM_SKILLS]
+
+    def plan(f, c, r):
+        return rpp.generation_plan(f, c, r, upstream_project, model, baseline_model, baseline_effort)
+
+    def generate(inputs, prompt, agent):
+        return rpp.generate(inputs, prompt, agent, timeout_sec)
+
+    return _generations(units, gen_dir, plan, generate, progress_fn, allow_generation)
 
 
 # --------------------------------------------------------------------------- #
@@ -775,23 +774,41 @@ def discover_corpus_fixtures(suite_dir: Path) -> list[str]:  # pragma: no cover
 
 
 def generate_missing_critic(suite, fixtures, conditions, runs, gen_dir, run_id,
-                            timeout_sec, progress_fn):  # pragma: no cover
-    """Generate missing critic outputs via invoke.invoke (single-stage critic mode) and
-    write them to the shared gen_dir filename convention `r{run}__{fixture}__{condition}.txt`.
-    Skill lane -> local Claude agent; baseline lanes -> local Codex (resolved in invoke.py
-    from eval.yaml's invocation block). Runs share the invoke output path, so each run is
-    generated then copied to its indexed gen file."""
+                            timeout_sec, progress_fn, *, allow_generation=True):
+    """Mirror invoke_skill's suite settings, agent resolution and baseline assembly."""
     import invoke
+
+    suite_dir = invoke.SUITES_ROOT / suite
+    settings = invoke.get_invocation_settings(suite)
     units = [(f, c, r) for f in fixtures for c in conditions for r in range(1, runs + 1)]
-    for i, (f, c, r) in enumerate(units, 1):
-        dest = gen_dir / f"r{r}__{f}__{c}.txt"
-        if dest.exists():
-            progress_fn("gen-cached", i, len(units), dest.name)
-            continue
-        progress_fn("gen", i, len(units), f"{f}/{c}/r{r}")
-        result = invoke.invoke(run_id=f"{run_id}-r{r}", suite=suite, fixture_id=f,
-                               condition=c, mode="critic", timeout_sec=timeout_sec)
-        dest.write_text(result.final_output or "", encoding="utf-8")
+
+    def plan(f, c, r):
+        provider, model, effort = invoke.resolve_invocation_runtime(settings, c, None, None)
+        source = (suite_dir / "fixtures" / f"{f}.md").read_bytes()
+        text = fixture_text(f, suite_dir)
+        if c == "skill":
+            prompt, _, path = invoke.prepare_claude_prompt_and_agent(text, suite)
+            if path is None:
+                raise ValueError(f"Missing critic prompt for {suite}")
+        elif invoke.is_baseline_condition(c):
+            path = suite_dir / "baselines" / f"{c}.md"
+            prompt = path.read_text("utf-8").strip() + "\n\n---\n\nUse this fixture:\n\n" + text.strip()
+        else:
+            raise ValueError(f"Unknown critic condition {c}")
+        return (upstream.generation_inputs(
+            suite, f, c, r, fixture_bytes=source, prompt_bytes=path.read_bytes(), prompt=prompt,
+            agent=None, provider=provider, model=model, effort=effort), prompt)
+
+    def generate(inputs, prompt):
+        # The agent is already injected. invoke.invoke would re-read the files and runtime.
+        rc, text, _, _ = invoke._run_model(
+            prompt, None, timeout_sec, 2, provider=inputs["provider"],
+            model=inputs["model"], effort=inputs["effort"])
+        if not invoke.generation_ok(rc, text):
+            raise RuntimeError(f"Critic generation failed for {inputs['fixture_id']}")
+        return text
+
+    return _generations(units, gen_dir, plan, generate, progress_fn, allow_generation)
 
 
 def write_critic_scorecard(path: Path, summary: dict[str, Any]) -> None:  # pragma: no cover
@@ -799,6 +816,7 @@ def write_critic_scorecard(path: Path, summary: dict[str, Any]) -> None:  # prag
     fpr = summary["false_positive_rate_tranche_C"]
     lines = [
         "# WordPress Critic Answer-Key Scorecard",
+        f"Generation verification — {summary.get('verification', 'unknown')}",
         "",
         f"Suite: `{summary['suite']}`  ·  runs: {summary['runs']}  ·  "
         f"primary judge: `{summary['primary_judge']}`",
@@ -856,62 +874,94 @@ def write_critic_scorecard(path: Path, summary: dict[str, Any]) -> None:  # prag
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def run_critic_corpus(args, progress) -> None:  # pragma: no cover
-    """Suite-aware three-condition answer-key run for a critic corpus suite."""
-    suite = args.suite
-    suite_dir = SUITES_ROOT_FOR(suite)
-    out_dir = (ROOT / "evals" / "results" / args.out) if args.out else (
-        ROOT / "evals" / "results" / suite / args.run_id)
-    conditions = args.conditions or list(CRITIC_CONDITIONS)
-    runs = 1 if args.fast else args.runs
-    fixtures = args.fixtures if args.fixtures else discover_corpus_fixtures(suite_dir)
-    if not fixtures:
-        raise SystemExit(f"no active corpus fixtures (with .provenance.yaml) under {suite_dir}")
-
-    gen_dir = out_dir / "checkpoint" / "gen"
-    gen_dir.mkdir(parents=True, exist_ok=True)
-    if args.generate:
-        generate_missing_critic(suite, fixtures, conditions, runs, gen_dir, args.run_id,
-                                args.timeout_sec, progress)
-
-    answer_keys = {f: load_answer_key(f, suite_dir) for f in fixtures}
-    fixture_texts = {f: fixture_text(f, suite_dir) for f in fixtures}
-    tiers = {f: load_tier(f, suite_dir) for f in fixtures}
-    gens: dict[tuple, str] = {}
+def _archive_generations(gen_dir, fixtures, conditions, runs):
+    """Historical diagnostic only. Never backfill receipts or issue generation calls."""
+    outputs = {}
     for f in fixtures:
         for c in conditions:
             for r in range(1, runs + 1):
-                gp = gen_dir / f"r{r}__{f}__{c}.txt"
-                if gp.exists():
-                    gens[(f, c, r)] = gp.read_text("utf-8")
-    if not gens:
-        raise SystemExit(f"no generations under {gen_dir}; pass --generate to produce them")
+                path = gen_dir / f"r{r}__{f}__{c}.txt"
+                if path.is_file():
+                    outputs[f, c, r] = path.read_bytes().decode()
+    return outputs
 
+
+def _score_run(args, progress, suite_dir, out_dir, fixtures, conditions):
+    if len(set(fixtures)) != len(fixtures) or len(set(conditions)) != len(conditions):
+        raise ValueError("Duplicate fixtures or conditions would overwrite checkpoints.")
+    if args.n_boot < 1:
+        raise ValueError("--n-boot must be positive.")
+    critic = bool(args.suite)
+    runs = 1 if args.fast else args.runs
+    mode = args.judge_mode or ("balanced" if critic else "primary")
+    judges = resolve_judge_panel(args.judge, args.judge_2, mode)
+    source = args.gen_from or args.archive_from
+    base = ROOT / "evals" / "results" / args.suite if critic else RESULTS_DIR
+    if args.archive_from and args.resume:
+        raise ValueError("Unverified archives require a fresh scoring run.")
+    if not (source or args.generate or args.resume):
+        raise ValueError("Specify --gen-from, --archive-from, --generate or --resume.")
+    upstream.prepare_run(out_dir, args.resume, runner="answer-key", suite=args.suite or SUITE,
+                         runs=runs, fixtures=fixtures, conditions=conditions, run_id=args.run_id,
+                         gen_from=args.gen_from, archive_from=args.archive_from,
+                         source_dir=base / source if source is not None else None)
+    gen_dir = (base / source if source else out_dir) / "checkpoint" / "gen"
     ckpt = out_dir / "checkpoint" / "check"
-    ckpt.mkdir(parents=True, exist_ok=True)
-    # Critic corpus defaults to balanced: its conditions are generated by two different
-    # families, so a single-family judge would reintroduce the prereg §4 confound.
-    judge_mode = args.judge_mode or "balanced"
-    judges = resolve_judge_panel(args.judge, args.judge_2, judge_mode)
+    complete = (out_dir / "answerkey-summary.json").exists()
+    allow_generation = args.generate and not ckpt.exists() and not complete
+    rubrics = {f: upstream.digest((suite_dir / "rubrics" / f"{f}.rubric.yaml").read_bytes())
+               for f in fixtures}
+    answer_keys = {f: load_answer_key(f, suite_dir) for f in fixtures}
+    fixture_texts = {f: fixture_text(f, suite_dir) for f in fixtures}
+    tiers = {f: load_tier(f, suite_dir) for f in fixtures}
+    if args.archive_from:
+        gens = _archive_generations(gen_dir, fixtures, conditions, runs)
+    elif critic:
+        gens = generate_missing_critic(
+            args.suite, fixtures, conditions, runs, gen_dir, args.run_id,
+            args.timeout_sec, progress, allow_generation=allow_generation)
+    else:
+        gens = generate_missing(
+            fixtures, conditions, runs, gen_dir, args.generation_model, args.upstream_project,
+            args.timeout_sec, progress, args.baseline_model, args.baseline_effort,
+            allow_generation=allow_generation)
+    if not gens:
+        raise ValueError(f"No matching generations at {gen_dir}")
 
-    def check_fn(judge_model, prompt):
-        cache = ckpt / f"{_hash(judge_model, prompt)}.txt"
-        if cache.exists():
-            return cache.read_text("utf-8")
-        call = check_item_via_cli if judge_model.startswith("claude") else check_item_via_codex
-        raw = call(judge_model, prompt, timeout_sec=args.timeout_sec)
-        cache.write_text(raw, "utf-8")
-        return raw
+    def call(model, prompt):
+        check = check_item_via_cli if model.startswith("claude") else check_item_via_codex
+        return check(model, prompt, timeout_sec=args.timeout_sec)
 
+    check_fn = upstream.JudgeCache(
+        ckpt, {j: j for j in judges}, call, method="answer-key", mode=mode, n_boot=args.n_boot,
+        complete=complete, keys=answer_keys, tiers=tiers, judges=judges,
+        rubrics=rubrics)
     summary = orchestrate(
         fixtures=fixtures, conditions=conditions, runs=runs, answer_keys=answer_keys,
         fixture_texts=fixture_texts, tiers=tiers, gens=gens, judges=judges,
-        check_fn=check_fn, progress_fn=progress, strong=CRITIC_STRONG, weak=CRITIC_WEAK,
-        judge_mode=judge_mode)
-    summary["suite"] = suite
-    summary["n_boot"] = args.n_boot
-    out_dir.mkdir(parents=True, exist_ok=True)
+        check_fn=check_fn, progress_fn=progress, judge_mode=mode, prepare_judges=check_fn.prepare,
+        n_boot=args.n_boot,
+        strong=CRITIC_STRONG if critic else KNOWN_STRONG, weak=CRITIC_WEAK if critic else KNOWN_WEAK)
+    summary.update(suite=args.suite or SUITE, gen_from=source, n_boot=args.n_boot,
+                   verification="unverified-archive" if args.archive_from else "verified")
+    if not critic and not args.archive_from:
+        summary["generation_models"] = {
+            "baseline_provider": "codex", "baseline_model_policy": "newest-chatgpt-level-at-run-time",
+            "baseline_model": args.baseline_model, "baseline_effort": args.baseline_effort,
+            "candidate_provider": "claude", "candidate_model": args.generation_model,
+        }
     (out_dir / "answerkey-summary.json").write_text(json.dumps(summary, indent=2), "utf-8")
+    return summary
+
+
+def run_critic_corpus(args, progress):
+    suite_dir = SUITES_ROOT_FOR(args.suite)
+    out_dir = ROOT / "evals" / "results" / (args.out or f"{args.suite}/{args.run_id}")
+    conditions = args.conditions or list(CRITIC_CONDITIONS)
+    fixtures = args.fixtures or discover_corpus_fixtures(suite_dir)
+    if not fixtures:
+        raise SystemExit(f"no active corpus fixtures (with .provenance.yaml) under {suite_dir}")
+    summary = _score_run(args, progress, suite_dir, out_dir, fixtures, conditions)
     write_critic_scorecard(out_dir / "scorecard.md", summary)
 
     print("\n=== PER-CONDITION (composite | recall | api | specificity) ===")
@@ -935,8 +985,10 @@ def main():  # pragma: no cover
                         "candidate eval. Uses skill/baseline-zero-shot/baseline-few-shot with strong=skill.")
     p.add_argument("--out", default=None, help="Results subdirectory under evals/results/ (critic-corpus path).")
     p.add_argument("--run-id", required=True)
-    p.add_argument("--gen-from", default="pairwise-cert-1",
-                   help="Run-id whose checkpoint/gen/ holds the committed generations to re-score.")
+    p.add_argument("--resume", action="store_true", help="Verify and continue this run.")
+    generation = p.add_mutually_exclusive_group()
+    generation.add_argument("--gen-from", help="Read verified generations from another run ID.")
+    generation.add_argument("--archive-from", help="Read unverified historical outputs for diagnostics.")
     p.add_argument("--judge", default="gpt-5.5",
                    help="Primary judge model id. Non-'claude*' routes to codex (cross-family, default).")
     p.add_argument("--judge-2", default=None, help="Optional second judge for the agreement cross-check.")
@@ -951,7 +1003,7 @@ def main():  # pragma: no cover
     p.add_argument("--conditions", nargs="*", default=None)
     p.add_argument("--timeout-sec", type=int, default=600)
     p.add_argument("--n-boot", type=int, default=2000)
-    p.add_argument("--generate", action="store_true",
+    generation.add_argument("--generate", action="store_true",
                    help="Generate missing outputs into this run's checkpoint/gen before scoring. "
                         "Baseline lanes use local Codex; skill/upstream lanes use isolated Claude.")
     p.add_argument("--generation-model", default="claude-sonnet-4-6")
@@ -967,69 +1019,10 @@ def main():  # pragma: no cover
         run_critic_corpus(args, progress)
         return
 
-    runs = 1 if args.fast else args.runs
-    fixtures = args.fixtures if args.fixtures else list(PILOT_FIXTURES)
-    conditions = args.conditions if args.conditions else list(CONDITIONS)
+    fixtures = args.fixtures or list(PILOT_FIXTURES)
+    conditions = args.conditions or list(CONDITIONS)
     out_dir = RESULTS_DIR / args.run_id
-
-    if args.generate:
-        gen_dir = out_dir / "checkpoint" / "gen"
-        gen_dir.mkdir(parents=True, exist_ok=True)
-        generate_missing(fixtures, conditions, runs, gen_dir, args.generation_model,
-                         args.upstream_project, args.timeout_sec, progress,
-                         args.baseline_model, args.baseline_effort)
-    else:
-        gen_dir = RESULTS_DIR / args.gen_from / "checkpoint" / "gen"
-        if not gen_dir.is_dir():
-            raise SystemExit(f"no committed generations at {gen_dir} (need --gen-from or --generate)")
-
-    answer_keys = {f: load_answer_key(f) for f in fixtures}
-    fixture_texts = {f: fixture_text(f) for f in fixtures}
-    tiers = {f: load_tier(f) for f in fixtures}
-    gens: dict[tuple, str] = {}
-    for f in fixtures:
-        for c in conditions:
-            for r in range(1, runs + 1):
-                gp = gen_dir / f"r{r}__{f}__{c}.txt"
-                if gp.exists():
-                    gens[(f, c, r)] = gp.read_text("utf-8")
-    if not gens:
-        raise SystemExit(f"no generations matched fixtures/conditions/runs under {gen_dir}")
-
-    ckpt = out_dir / "checkpoint" / "check"
-    ckpt.mkdir(parents=True, exist_ok=True)
-
-    # Candidate eval defaults to primary so archived runs stay reproducible; its lanes
-    # were generated single-family historically. Opt in with --judge-mode balanced.
-    judge_mode = args.judge_mode or "primary"
-    judges = resolve_judge_panel(args.judge, args.judge_2, judge_mode)
-
-    def check_fn(judge_model, prompt):
-        cache = ckpt / f"{_hash(judge_model, prompt)}.txt"
-        if cache.exists():
-            return cache.read_text("utf-8")
-        call = check_item_via_cli if judge_model.startswith("claude") else check_item_via_codex
-        raw = call(judge_model, prompt, timeout_sec=args.timeout_sec)
-        cache.write_text(raw, "utf-8")
-        return raw
-
-    summary = orchestrate(
-        fixtures=fixtures, conditions=conditions, runs=runs, answer_keys=answer_keys,
-        fixture_texts=fixture_texts, tiers=tiers, gens=gens, judges=judges,
-        check_fn=check_fn, progress_fn=progress, judge_mode=judge_mode)
-    summary["gen_from"] = args.gen_from
-    summary["n_boot"] = args.n_boot
-    if args.generate:
-        summary["generation_models"] = {
-            "baseline_provider": "codex",
-            "baseline_model_policy": "newest-chatgpt-level-at-run-time",
-            "baseline_model": args.baseline_model,
-            "baseline_effort": args.baseline_effort,
-            "candidate_provider": "claude",
-            "candidate_model": args.generation_model,
-        }
-
-    (out_dir / "answerkey-summary.json").write_text(json.dumps(summary, indent=2), "utf-8")
+    summary = _score_run(args, progress, SUITE_DIR, out_dir, fixtures, conditions)
 
     disc = summary["discrimination"]
     print("\n=== DISCRIMINATION SELF-CHECK (gate interpretation on this) ===")

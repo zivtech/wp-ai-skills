@@ -25,6 +25,7 @@ from typing import Any
 
 try:
     import invoke
+    import score_with_claude_cli as judge
     import upstream_candidate as upstream
     from isolation import run_isolated_generation
     from score_with_claude_cli import load_rubric, score_output
@@ -113,12 +114,7 @@ def run_codex_baseline(
             output_path=str(out_path),
             work_root=temp_dir,
         )
-        isolated_prompt = (
-            "You are running a prompt-only baseline. Do not use tools, shell commands, "
-            "file inspection, memory, project rules, or repository context. Use only "
-            "the task text below and return the requested answer.\n\n"
-            f"{prompt}"
-        )
+        isolated_prompt = upstream.codex_prompt(prompt)
         started = time.time()
         proc = subprocess.run(
             command,
@@ -175,33 +171,6 @@ def output_paths(run_dir: Path, task: PilotTask) -> tuple[Path, Path, Path, Path
     )
 
 
-def enrich_metadata(
-    metadata_path: Path,
-    *,
-    task: PilotTask,
-    output_path: Path,
-    score_path: Path,
-    prompt_path: Path | None,
-    fixture_path: Path,
-) -> None:
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    output_text = output_path.read_text(encoding="utf-8") if output_path.exists() else ""
-    rubric_path = SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"
-    metadata.update(
-        {
-            "metadata_path": rel(metadata_path),
-            "output_path": rel(output_path),
-            "score_path": rel(score_path),
-            "fixture_sha256": sha256_file(fixture_path),
-            "rubric_sha256": sha256_file(rubric_path),
-            "prompt_sha256": sha256_file(prompt_path) if prompt_path else None,
-            "output_sha256": sha256_file(output_path),
-            "judge_output_truncated_before_scoring": len(output_text) > 12000,
-        }
-    )
-    write_json(metadata_path, metadata)
-
-
 def build_tasks(runs: int, seed: str) -> list[PilotTask]:
     rng = random.Random(seed)
     tasks: list[PilotTask] = []
@@ -231,13 +200,15 @@ def run_generation(
     run_dir: Path,
     args: argparse.Namespace,
     claude_version: str,
+    *, check_only: bool = False,
 ) -> tuple[Path, Path, Path]:
+    upstream.validate_judges(args.judge_model)
     output_path, score_path, metadata_path, stderr_path = output_paths(run_dir, task)
 
     fixture_path = SUITE_DIR / "fixtures" / f"{task.fixture_id}.md"
+    fixture_bytes = fixture_path.read_bytes()
     fixture_text = fixture_path.read_text(encoding="utf-8")
     agent = None
-    upstream_skill = None
     prompt_path: Path | None = None
     cwd = ROOT
     model = args.generation_model
@@ -257,7 +228,7 @@ def run_generation(
         runtime = "local_codex_cli"
         model_policy = "newest-chatgpt-level-at-run-time"
     elif task.condition == "raw_upstream_candidate":
-        prompt, prompt_path, upstream_skill, agent_prompt_text = upstream_prompt(
+        prompt, prompt_path, _, agent_prompt_text = upstream_prompt(
             fixture_text,
             task.fixture_id,
             args.upstream_project,
@@ -268,28 +239,49 @@ def run_generation(
     else:  # pragma: no cover - guarded by CONDITIONS
         raise ValueError(f"Unsupported condition: {task.condition}")
 
-    if args.resume and upstream_skill and any(p.exists() for p in (output_path, metadata_path, score_path)):
-        if not output_path.is_file() or not metadata_path.is_file():
-            raise ValueError("Incomplete upstream checkpoint. Use a fresh run ID.")
-        saved = json.loads(metadata_path.read_text(encoding="utf-8"))
-        data = output_path.read_bytes()
-        if not data.decode("utf-8").strip():
-            raise ValueError("Empty upstream checkpoint. Use a fresh run ID.")
-        required = upstream.identity(task.fixture_id, data)
-        if saved.get("generation_exit_code") != 0 or any(saved.get(k) != v for k, v in required.items()):
-            raise ValueError("Unverified upstream checkpoint. Use a fresh run ID.")
-        return output_path, score_path, metadata_path
+    inputs = upstream.generation_inputs(
+        SUITE, task.fixture_id, task.condition, task.run_index,
+        fixture_bytes=fixture_bytes, prompt_bytes=prompt_path.read_bytes(),
+        prompt=prompt, agent=agent_prompt_text, provider=provider, model=model, effort=effort,
+    )
+    if provider == "codex":
+        inputs.update(baseline_provider=provider, baseline_model=model, baseline_effort=effort)
 
-    if args.resume and output_path.exists() and metadata_path.exists():
-        enrich_metadata(
-            metadata_path,
-            task=task,
-            output_path=output_path,
-            score_path=score_path,
-            prompt_path=prompt_path,
-            fixture_path=fixture_path,
-        )
-        return output_path, score_path, metadata_path
+    def verify_run(directory, run_id):
+        output, score, metadata, _ = output_paths(directory, task)
+        expected = {**inputs, "run_id": run_id, "output_path": rel(output),
+                    "score_path": rel(score), "metadata_path": rel(metadata)}
+        text = upstream.verified(output, expected, metadata=metadata)
+        saved = json.loads(metadata.read_bytes())
+        if not isinstance(saved.get("condition_order"), list):
+            raise ValueError("Missing condition order. Use a fresh run ID.")
+        return text, saved
+
+    paths = output_path, score_path, metadata_path
+    if (run_dir / "summary.json").exists() and not score_path.is_file():
+        raise ValueError("Missing score from a completed run. Use a fresh run ID.")
+    if any(p.exists() for p in (*paths, stderr_path, upstream.receipt_path(score_path, {}))):
+        if not args.resume:
+            raise ValueError("Existing checkpoint. Use --resume or a fresh run ID.")
+        verify_run(run_dir, args.run_id)
+        return paths
+
+    source_id = getattr(args, "gen_from", None)
+    if source_id:
+        text, source_metadata = verify_run(RESULTS_DIR / source_id, source_id)
+        if not check_only:
+            source_metadata.update(
+                run_id=args.run_id, gen_from=source_id, metadata_path=rel(metadata_path),
+                output_path=rel(output_path), score_path=rel(score_path),
+                judge_model=args.judge_model,
+                rubric_sha256=sha256_file(SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"),
+            )
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(text.encode())
+            write_json(metadata_path, source_metadata)
+        return paths
+    if check_only:
+        return paths
 
     if provider == "codex":
         output, stderr, exit_code, duration, command = run_codex_baseline(
@@ -334,33 +326,23 @@ def run_generation(
         stderr_path.unlink()
 
     metadata = {
+        **inputs,
         "run_id": args.run_id,
-        "suite": SUITE,
-        "fixture_id": task.fixture_id,
         "fixture_path": rel(fixture_path),
-        "condition": task.condition,
         "condition_order": task.condition_order,
-        "run_index": task.run_index,
-        "provider": provider,
         "runtime": runtime,
-        "model": model,
         "model_policy": model_policy,
-        "effort": effort,
         "claude_cli_version": claude_version,
         "prompt_path": rel(prompt_path) if prompt_path else None,
         "agent": agent,
         "agent_injection": "content" if agent_prompt_text else None,
-        "upstream_skill": upstream_skill,
         "upstream_repo": str(args.upstream_repo) if task.condition == "raw_upstream_candidate" else None,
-        "upstream_commit": UPSTREAM_SHA if task.condition == "raw_upstream_candidate" else None,
         "cwd": str(cwd),
         "output_path": rel(output_path),
         "stderr_path": rel(stderr_path) if stderr_path.exists() else None,
         "score_path": rel(score_path),
         "metadata_path": rel(metadata_path),
-        "fixture_sha256": sha256_file(fixture_path),
         "rubric_sha256": sha256_file(SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"),
-        "prompt_sha256": upstream.FIXTURE_SHA256[task.fixture_id] if upstream_skill else sha256_file(prompt_path),
         "output_sha256": sha256_file(output_path),
         "judge_output_truncated_before_scoring": len(output) > 12000,
         "generation_command": command,
@@ -371,7 +353,7 @@ def run_generation(
         "baseline_provider": args.baseline_provider,
         "baseline_model_policy": "newest-chatgpt-level-at-run-time",
         "baseline_model": args.baseline_model,
-        "baseline_effort": args.baseline_effort,
+        "baseline_effort": args.baseline_effort or "medium",
         "scoring_config": {
             "rubric_path": rel(SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"),
             "scoring_method": "quality_weighted",
@@ -380,13 +362,15 @@ def run_generation(
             "publication_status": "internal-only, uncalibrated single-judge",
         },
     }
-    write_json(metadata_path, metadata)
-
-    if exit_code != 0 or not output.strip():
+    if not invoke.generation_ok(exit_code, output):
+        # Retain failed diagnostics without issuing a reusable generation receipt.
+        metadata.pop("generation_version")
+        write_json(metadata_path, metadata)
         raise RuntimeError(
             f"Generation failed for run {task.run_index} {task.condition} "
             f"{task.fixture_id}; stderr at {stderr_path}"
         )
+    write_json(metadata_path, metadata)
     return output_path, score_path, metadata_path
 
 
@@ -395,13 +379,31 @@ def run_score(
     output_path: Path,
     score_path: Path,
     args: argparse.Namespace,
+    *, metadata: Path | None = None, check_only: bool = False,
 ) -> dict[str, Any]:
-    if args.resume and score_path.exists():
-        return json.loads(score_path.read_text(encoding="utf-8"))
-
     rubric_path = SUITE_DIR / "rubrics" / f"{task.fixture_id}.rubric.yaml"
     rubric = load_rubric(rubric_path)
+    data = output_path.read_bytes()
     output_text = output_path.read_text(encoding="utf-8")
+    criteria = judge._extract_criteria_from_rubric(rubric)
+    prompt = judge.JUDGE_PROMPT.format(output_text=output_text[:12000],
+                                       criteria_json=json.dumps(criteria, indent=2))
+    inputs = {
+        "judgment_version": 1, "method": "quality_weighted", "judge_model": args.judge_model,
+        "fixture_id": task.fixture_id, "run_index": task.run_index, "condition": task.condition,
+        "response_sha256": upstream.digest(data), "rubric_sha256": sha256_file(rubric_path),
+        "judge_prompt_sha256": upstream.digest(prompt.encode()), "attempts": 3,
+    }
+    if metadata is not None:
+        saved = json.loads(metadata.read_bytes())
+        if any(saved.get(k) != inputs[k] for k in ("judge_model", "rubric_sha256")):
+            raise ValueError("Scoring inputs changed. Use --gen-from with a fresh run ID.")
+    if upstream.has_checkpoint(score_path, inputs):
+        if not args.resume:
+            raise ValueError("Existing score. Use --resume or a fresh run ID.")
+        return json.loads(upstream.verified(score_path, inputs))
+    if check_only:
+        return {}
     result = score_output(
         output_text=output_text,
         rubric=rubric,
@@ -411,7 +413,7 @@ def run_score(
         timeout_sec=args.timeout_sec,
     )
     payload = judge_result_to_dict(result)
-    write_json(score_path, payload)
+    upstream.record(score_path, inputs, json.dumps(payload, indent=2) + "\n")
     return payload
 
 
@@ -421,13 +423,13 @@ def run_task(
     args: argparse.Namespace,
     claude_cli_version: str,
 ) -> dict[str, Any]:
-    output_path, score_path, _metadata_path = run_generation(
+    output_path, score_path, metadata_path = run_generation(
         task,
         run_dir,
         args,
         claude_cli_version,
     )
-    return run_score(task, output_path, score_path, args)
+    return run_score(task, output_path, score_path, args, metadata=metadata_path)
 
 
 def mean(values: list[float]) -> float | None:
@@ -472,6 +474,7 @@ def summarize(run_dir: Path, args: argparse.Namespace, scores: list[dict[str, An
         "suite": SUITE,
         "run_dir": rel(run_dir),
         "runs_per_condition": args.runs,
+        "generations_reused_from": args.gen_from,
         "fixtures": list(PILOT_FIXTURES),
         "conditions": list(CONDITIONS),
         "artifact_counts": {
@@ -518,10 +521,11 @@ def build_manifest(
     summary: dict[str, Any],
 ) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
-    for metadata_path in sorted(run_dir.glob("run-*/metadata/*/*.metadata.json")):
+    for task in build_tasks(args.runs, args.seed or args.run_id):
+        _, score_path, metadata_path, _ = output_paths(run_dir, task)
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        score_path = ROOT / metadata["score_path"]
-        score = json.loads(score_path.read_text(encoding="utf-8")) if score_path.exists() else {}
+        score = json.loads(score_path.read_bytes())
+        receipt = json.loads(upstream.receipt_path(score_path, {}).read_bytes())
         entries.append(
             {
                 "run_index": metadata["run_index"],
@@ -532,7 +536,7 @@ def build_manifest(
                 "metadata_path": metadata.get("metadata_path", rel(metadata_path)),
                 "score_path": metadata["score_path"],
                 "fixture_sha256": metadata.get("fixture_sha256"),
-                "rubric_sha256": metadata.get("rubric_sha256"),
+                "rubric_sha256": receipt["rubric_sha256"],
                 "prompt_sha256": metadata.get("prompt_sha256"),
                 "output_sha256": metadata.get("output_sha256"),
                 "generation_exit_code": metadata.get("generation_exit_code"),
@@ -541,7 +545,7 @@ def build_manifest(
                 "runtime": metadata.get("runtime"),
                 "model": metadata.get("model"),
                 "model_policy": metadata.get("model_policy"),
-                "judge_model": metadata.get("judge_model"),
+                "judge_model": score.get("model_used"),
                 "composite_score": score.get("composite_score"),
                 "human_review_required": score.get("human_review_required"),
             }
@@ -646,6 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--judge-model", default="claude-opus-4-6")
     parser.add_argument("--timeout-sec", type=int, default=900)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--gen-from", help="Score verified generations from a separate absolute run.")
     parser.add_argument(
         "--workers",
         type=int,
@@ -675,13 +680,21 @@ def main() -> int:
         raise SystemExit("--runs must be >= 1")
 
     for fixture in PILOT_FIXTURES:
+        load_rubric(SUITE_DIR / "rubrics" / f"{fixture}.rubric.yaml")
         upstream.reviewed_prompt(args.upstream_project, fixture)
     args.baseline_cwd.mkdir(parents=True, exist_ok=True)
     run_dir = RESULTS_DIR / args.run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
+    upstream.prepare_run(run_dir, args.resume, runner="absolute", run_id=args.run_id,
+                         runs=args.runs, fixtures=PILOT_FIXTURES, conditions=CONDITIONS,
+                         seed=args.seed, gen_from=args.gen_from,
+                         source_dir=RESULTS_DIR / args.gen_from if args.gen_from is not None else None)
     seed = args.seed or args.run_id
     tasks = build_tasks(args.runs, seed)
-    version = claude_version()
+    for task in tasks:
+        output, score, metadata = run_generation(task, run_dir, args, "", check_only=True)
+        if output.exists():
+            run_score(task, output, score, args, metadata=metadata, check_only=True)
+    version = "" if args.gen_from or all(output_paths(run_dir, t)[0].exists() for t in tasks) else claude_version()
     scores: list[dict[str, Any]] = []
 
     if args.workers <= 1:
