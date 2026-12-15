@@ -314,12 +314,12 @@ if [ "$RUN_DOCKER" -eq 1 ]; then
       run_step "$SANDBOX_STEP" --pytest-shard -- \
         uv run --locked --extra test python -m pytest \
           -m 'docker_boundary and docker_sandbox and not live_provider' \
-          evals/harness/tests -q --color=no || true
+          evals/harness/tests --verbosity=-1 --color=no || true
 
       run_step "$GENERATED_RUNTIME_STEP" --pytest-shard -- \
         uv run --locked --extra test python -m pytest \
           -m 'docker_boundary and docker_generated_runtime and not live_provider' \
-          evals/harness/tests -q --color=no || true
+          evals/harness/tests --verbosity=-1 --color=no || true
     else
       skip_step "$SANDBOX_STEP" "non-Linux host: all selected sandbox tests require Linux Docker"
       skip_step "$GENERATED_RUNTIME_STEP" "non-Linux host: all selected generated-runtime tests require Linux Docker"

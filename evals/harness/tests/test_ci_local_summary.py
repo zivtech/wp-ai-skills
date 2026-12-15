@@ -217,3 +217,11 @@ def test_summary_status_linux_pytest_reports_skips(run_ci, sandbox_output, expec
     assert run.has_step(GENERATED_STEP, "PASS")
     assert len(_commands(run, f"-m {SANDBOX_MARKERS} ")) == 1
     assert len(_commands(run, f"-m {GENERATED_MARKERS} ")) == 1
+
+
+def test_summary_status_shards_fix_verbosity_despite_inherited_quiet(run_ci):
+    run = run_ci("--docker", sandbox_output="35 skipped, 3130 deselected in 1.14s")
+    for markers in (SANDBOX_MARKERS, GENERATED_MARKERS):
+        [command] = _commands(run, f"-m {markers} ")
+        assert "--verbosity=-1" in command.split()
+    assert run.has_step(SANDBOX_STEP, "SKIP")
